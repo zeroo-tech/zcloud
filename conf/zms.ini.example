@@ -63,6 +63,7 @@ relay_port_min = 51000
 relay_port_max = 51200
 realm = zeroo
 secret = <zcloud 自动生成>
+users = <可选：静态账号 user:pass>
 max_allocations = 64
 max_allocations_per_ip = 8
 allocation_lifetime = 600

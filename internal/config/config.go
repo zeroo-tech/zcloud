@@ -104,12 +104,16 @@ type WebRTCConfig struct {
 
 // TurnConfig 内嵌 TURN（替代 coturn）参数。
 type TurnConfig struct {
-	Enable           bool   `toml:"enable"`
-	Port             int    `toml:"port"`
-	RelayPortMin     int    `toml:"relay_port_min"`
-	RelayPortMax     int    `toml:"relay_port_max"`
-	Realm            string `toml:"realm"`
-	Secret           string `toml:"secret"`
+	Enable       bool   `toml:"enable"`
+	Port         int    `toml:"port"`
+	RelayPortMin int    `toml:"relay_port_min"`
+	RelayPortMax int    `toml:"relay_port_max"`
+	Realm        string `toml:"realm"`
+	// Secret 临时凭证 HMAC 密钥（空=每次生成随机值写入 runtime ini）。
+	Secret string `toml:"secret"`
+	// Users 静态 TURN 账号（user:pass 逗号分隔），用于兼容旧板端/客户端写死的
+	// turn_user/turn_pass；临时凭证（turn.credentials）仍走 secret 机制。
+	Users            string `toml:"users"`
 	MaxAllocations   int    `toml:"max_allocations"`
 	AllocationTTLSec int    `toml:"allocation_lifetime_sec"`
 }

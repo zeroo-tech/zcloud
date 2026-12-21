@@ -76,6 +76,9 @@ relay_port_max = 51200
 realm = "zeroo"
 # 临时凭证的 HMAC 密钥；留空=每次生成随机值写入 runtime_zms.ini
 secret = ""
+# 静态 TURN 账号（user:pass 逗号分隔），用于兼容旧板端 zms.ini 里写死的
+# turn_user/turn_pass；页面/设备经信令取凭证仍走 secret 临时凭证
+users = ""
 max_allocations = 64
 allocation_lifetime_sec = 600
 

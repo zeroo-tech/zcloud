@@ -75,6 +75,7 @@ relay_port_min = {{.TurnRelayMin}}
 relay_port_max = {{.TurnRelayMax}}
 realm = {{.TurnRealm}}
 secret = {{.TurnSecret}}
+users = {{.TurnUsers}}
 max_allocations = {{.TurnMaxAlloc}}
 max_allocations_per_ip = 8
 allocation_lifetime = {{.TurnAllocLifetime}}
@@ -121,6 +122,7 @@ type iniData struct {
 	TurnRelayMax        int
 	TurnRealm           string
 	TurnSecret          string
+	TurnUsers           string
 	TurnMaxAlloc        int
 	TurnAllocLifetime   int
 	RecordCapacityGB    uint64
@@ -186,6 +188,7 @@ func BuildRuntimeINI(cfg *config.Config) ([]byte, error) {
 		TurnRelayMax:        cfg.Media.Turn.RelayPortMax,
 		TurnRealm:           cfg.Media.Turn.Realm,
 		TurnSecret:          turnSecret,
+		TurnUsers:           cfg.Media.Turn.Users,
 		TurnMaxAlloc:        cfg.Media.Turn.MaxAllocations,
 		TurnAllocLifetime:   cfg.Media.Turn.AllocationTTLSec,
 		RecordCapacityGB:    cfg.Record.CapacityGB,
