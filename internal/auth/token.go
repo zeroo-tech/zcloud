@@ -37,6 +37,7 @@ var (
 	ErrSignature = errors.New("token 签名不匹配")
 	ErrExpired   = errors.New("token 已过期")
 	ErrRole      = errors.New("token 角色不允许")
+	ErrTTL       = errors.New("token 必须有有效期")
 )
 
 // Claims 是 token 载荷。
@@ -53,12 +54,19 @@ func ValidRole(role string) bool {
 }
 
 // Issue 签发 token。ttl<=0 且 allowForever 时 exp=0（永不过期）。
+//
+// 策略（安全设计 M1）：viewer token 必须有有效期——浏览器/人员持有的凭证一旦
+// 泄露要能自然过期；device/admin 允许 exp=0（设备无法自动续期，需配合轮换 secret
+// 吊销；admin 仅限运维受控环境，CLI 会提示）。
 func Issue(secret []byte, role, sub string, ttl time.Duration, now time.Time) (string, error) {
 	if len(secret) == 0 {
 		return "", errors.New("签发密钥为空")
 	}
 	if !ValidRole(role) {
 		return "", fmt.Errorf("%w: %q", ErrRole, role)
+	}
+	if role == RoleViewer && ttl <= 0 {
+		return "", fmt.Errorf("%w：viewer token 需指定 --ttl（如 24h）", ErrTTL)
 	}
 	c := Claims{Role: role, Sub: sub, Iat: now.Unix()}
 	if ttl > 0 {
@@ -97,6 +105,11 @@ func Verify(secret []byte, token string, now time.Time) (*Claims, error) {
 	}
 	if !ValidRole(c.Role) {
 		return nil, ErrRole
+	}
+	if c.Role == RoleViewer && c.Exp == 0 {
+		/* 旧版 CLI 可签发永不过期的 viewer token；策略收紧后一律拒绝，
+		 * 让持有人重新按 TTL 签发（安全设计 M1）。 */
+		return nil, ErrTTL
 	}
 	if c.Exp != 0 && now.Unix() >= c.Exp {
 		return nil, ErrExpired

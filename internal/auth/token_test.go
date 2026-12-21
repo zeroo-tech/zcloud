@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"encoding/base64"
 	"errors"
 	"strings"
 	"testing"
@@ -63,6 +64,34 @@ func TestAdminTokenAllowsAllRoles(t *testing.T) {
 	}
 	if !c.AllowsRole(RoleDevice) || !c.AllowsRole(RoleViewer) {
 		t.Fatalf("admin should allow all roles")
+	}
+}
+
+// viewer token 必须有有效期：浏览器/人员凭证泄露后要能自然过期。
+func TestViewerTokenRequiresTTL(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789")
+	if _, err := Issue(secret, RoleViewer, "alice", 0, time.Now()); !errors.Is(err, ErrTTL) {
+		t.Fatalf("want ErrTTL, got %v", err)
+	}
+	if _, err := Issue(secret, RoleViewer, "alice", time.Hour, time.Now()); err != nil {
+		t.Fatalf("viewer with ttl should pass: %v", err)
+	}
+	// 设备 token 允许长期（设备无法自动续期，靠轮换 secret 吊销）。
+	if _, err := Issue(secret, RoleDevice, "door-1", 0, time.Now()); err != nil {
+		t.Fatalf("device forever should pass: %v", err)
+	}
+}
+
+// 旧版签发的永不过期 viewer token 在 Verify 阶段同样被拒。
+func TestVerifyRejectsForeverViewer(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789")
+	now := time.Unix(1700000000, 0)
+	// 手工构造 exp=0 的 viewer token，绕过 Issue 的新策略。
+	raw := `{"role":"viewer","sub":"alice","iat":1700000000,"exp":0}`
+	body := base64.RawURLEncoding.EncodeToString([]byte(raw))
+	tok := "zc1." + body + "." + sign(secret, "zc1."+body)
+	if _, err := Verify(secret, tok, now); !errors.Is(err, ErrTTL) {
+		t.Fatalf("want ErrTTL for forever viewer, got %v", err)
 	}
 }
 

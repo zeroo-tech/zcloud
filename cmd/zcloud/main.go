@@ -200,6 +200,9 @@ func runToken(args []string) error {
 	if err != nil {
 		return err
 	}
+	if ttl == 0 && *role != auth.RoleDevice {
+		fmt.Fprintln(os.Stderr, "注意：签发了永不过期的 token，仅限受控运维环境；泄露后只能轮换 auth.secret 吊销")
+	}
 	fmt.Println(tok)
 	return nil
 }
