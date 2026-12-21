@@ -112,3 +112,18 @@ func TestOriginWhitelistHandshake(t *testing.T) {
 		t.Fatalf("denied origin: err=%v code=%d, want 403", err, code)
 	}
 }
+
+// Host 白名单：伪造握手 Host 时媒体地址回落到白名单首项；白名单内原样使用。
+func TestBuildMediaURLHostWhitelist(t *testing.T) {
+	hub := NewHub(Options{AllowedHosts: []string{"cam.example.com:8089"}})
+	t.Cleanup(hub.Close)
+
+	evil := &conn{host: "evil.example.com:8089", scheme: "http"}
+	if got := hub.buildMediaURL(evil, true, "live", "main"); !strings.HasPrefix(got, "http://cam.example.com:8089/") {
+		t.Fatalf("forged host should fall back: %s", got)
+	}
+	good := &conn{host: "cam.example.com:8089", scheme: "http"}
+	if got := hub.buildMediaURL(good, true, "live", "main"); !strings.HasPrefix(got, "http://cam.example.com:8089/") {
+		t.Fatalf("allowed host should pass: %s", got)
+	}
+}

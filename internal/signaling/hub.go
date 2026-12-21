@@ -83,6 +83,9 @@ type Options struct {
 	// "https://cam.example.com" 或裸主机名 "cam.example.com"）。
 	// 为空表示不校验（兼容开发期）；设备等非浏览器客户端不带 Origin，始终放行。
 	AllowedOrigins []string
+	// AllowedHosts 是握手 Host 白名单（host[:port]）。public_url 为空时，
+	// buildMediaURL 只认白名单内的 Host，其他一律回落首项，防 Host 注入。
+	AllowedHosts []string
 	// MaxConnsPerIP 限制单 IP 的并发信令连接数（0 表示使用默认 32）。
 	MaxConnsPerIP int
 
@@ -259,6 +262,23 @@ func hostOnly(addr string) string {
 		return host
 	}
 	return addr
+}
+
+// hostAllowed 判断握手 Host（host[:port]）是否在白名单内；白名单项可写
+// "host:port" 或裸 "host"。
+func hostAllowed(host string, allow []string) bool {
+	host = strings.ToLower(strings.TrimSpace(host))
+	hostname := host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		hostname = h
+	}
+	for _, a := range allow {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a != "" && (a == host || a == hostname) {
+			return true
+		}
+	}
+	return false
 }
 
 func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
@@ -495,8 +515,9 @@ func (h *Hub) sendError(c *conn, ref string, code int, message string) {
 	h.send(c, TypeError, "", ref, errorPayload(code, message, ref))
 }
 
-// buildMediaURL 拼 WHIP/WHEP 地址。public_url 为空时用该连接握手的 Host 推导，
-// 保证设备/页面与 Go 服务看到的是同一个可达地址。
+// buildMediaURL 拼 WHIP/WHEP 地址。public_url 配置了就直接用（推荐，生产必配）；
+// 为空时用该连接握手的 Host 推导，但仅在 AllowedHosts 白名单内，否则回落到
+// 白名单第一项——防止伪造 Host 把设备/观看端的媒体地址指到别处。
 func (h *Hub) buildMediaURL(c *conn, whep bool, app, stream string) string {
 	base := strings.TrimRight(h.opts.PublicURL, "/")
 	if base == "" {
@@ -509,6 +530,11 @@ func (h *Hub) buildMediaURL(c *conn, whep bool, app, stream string) string {
 			if c.host != "" {
 				host = c.host
 			}
+		}
+		if len(h.opts.AllowedHosts) > 0 && !hostAllowed(host, h.opts.AllowedHosts) {
+			slog.Warn("握手 Host 不在白名单，媒体地址回落到白名单首项",
+				"host", host, "fallback", h.opts.AllowedHosts[0])
+			host = h.opts.AllowedHosts[0]
 		}
 		base = scheme + "://" + host
 	}

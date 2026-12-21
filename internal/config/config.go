@@ -70,6 +70,8 @@ type SignalingConfig struct {
 	AllowedOrigins []string `toml:"allowed_origins"`
 	// MaxConnsPerIP 单 IP 并发信令连接上限；0 = 默认 32。
 	MaxConnsPerIP int `toml:"max_conns_per_ip"`
+	// AllowedHosts 握手 Host 白名单；public_url 为空时媒体地址只认这些 Host。
+	AllowedHosts []string `toml:"allowed_hosts"`
 }
 
 // MediaConfig 媒体引擎（zmedia-fusion 子进程）配置。

@@ -105,6 +105,7 @@ func runServe(args []string) error {
 		MaxConnections:      cfg.Signaling.MaxConnections,
 		AIDetectEnable:      cfg.Signaling.AIDetectEnable,
 		AllowedOrigins:      cfg.Signaling.AllowedOrigins,
+		AllowedHosts:        cfg.Signaling.AllowedHosts,
 		MaxConnsPerIP:       cfg.Signaling.MaxConnsPerIP,
 		MediaSecret:         auth.DeriveMediaToken([]byte(cfg.Auth.Secret)),
 		AlwaysPush:          cfg.Record.Auto && cfg.Record.AlwaysOn,
