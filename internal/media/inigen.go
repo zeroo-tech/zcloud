@@ -84,9 +84,6 @@ allocation_lifetime = {{.TurnAllocLifetime}}
 nonce_ttl = 600
 peer_deny_private = 0
 
-[signaling]
-enable = 0
-
 [storage]
 enable = 1
 dir = {{.RecordDir}}

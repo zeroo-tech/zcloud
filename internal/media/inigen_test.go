@@ -20,7 +20,6 @@ func TestBuildRuntimeINI(t *testing.T) {
 	}
 	ini := string(raw)
 	for _, want := range []string{
-		"[signaling]\nenable = 0",
 		"[webrtc]\nenable = 1",
 		"[webrtc]\nenable = 1\n# WebRTC UDP 必须对外收流（HTTP 只绑回环），否则远端 ICE 打不通（媒体无流）。\nbind = 0.0.0.0",
 		"[turn]\nenable = 1",
