@@ -145,6 +145,23 @@ func (s *Server) corsMedia(next http.Handler) http.Handler {
 	})
 }
 
+// scopedAllowed 校验带作用域的短时票据：scope 形如 whep:<app>/<stream>，
+// 只对 /index/api/whep 放行，且必须与该请求的 app/stream 查询参数一致。
+func scopedAllowed(claims *auth.Claims, r *http.Request) bool {
+	if claims.Scope == "" {
+		return true
+	}
+	if !strings.HasPrefix(r.URL.Path, "/index/api/whep") {
+		return false
+	}
+	q := r.URL.Query()
+	app, stream := q.Get("app"), q.Get("stream")
+	if app == "" || stream == "" {
+		return false
+	}
+	return claims.Scope == "whep:"+app+"/"+stream
+}
+
 func (s *Server) requireAuth(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token := tokenFromRequest(r)
@@ -157,6 +174,14 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 				slog.Warn("鉴权拒绝", "path", r.URL.Path, "remote", r.RemoteAddr, "err", err)
 				writeJSON(w, http.StatusUnauthorized, map[string]any{
 					"code": http.StatusUnauthorized, "message": "unauthorized: " + err.Error(),
+				})
+				return
+			}
+			if !scopedAllowed(c, r) {
+				slog.Warn("票据作用域不符", "path", r.URL.Path, "scope", c.Scope,
+					"remote", r.RemoteAddr)
+				writeJSON(w, http.StatusUnauthorized, map[string]any{
+					"code": http.StatusUnauthorized, "message": "unauthorized: scope mismatch",
 				})
 				return
 			}

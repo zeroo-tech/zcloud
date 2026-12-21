@@ -387,16 +387,25 @@ func (h *Hub) onViewerSubscribe(c *conn, m *Message) {
 	}
 
 	whepURL := h.buildMediaURL(c, true, app, stream)
+	ticket := ""
+	if h.opts.WhepTicket != nil {
+		if t, err := h.opts.WhepTicket(app, stream); err == nil {
+			ticket = t
+		} else {
+			slog.Warn("WHEP 票据签发失败", "app", app, "stream", stream, "err", err)
+		}
+	}
 	h.send(c, TypeViewerSubscribed, "", m.ID, struct {
 		App      string `json:"app"`
 		Stream   string `json:"stream"`
 		State    string `json:"state"`
 		WhepURL  string `json:"whepUrl"`
+		Ticket   string `json:"ticket,omitempty"`
 		AIDetect bool   `json:"aiDetect"`
 		P2P      bool   `json:"p2p"`
 	}{
 		App: app, Stream: stream, State: st.state.String(), WhepURL: whepURL,
-		AIDetect: sb.ai, P2P: st.dev.p2pCapable,
+		Ticket: ticket, AIDetect: sb.ai, P2P: st.dev.p2pCapable,
 	})
 	slog.Info("观看订阅", "app", app, "stream", stream, "ai", sb.ai,
 		"watchers", h.countWatchersLocked(app, stream), "session", c.sessionID)

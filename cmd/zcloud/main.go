@@ -113,6 +113,10 @@ func runServe(args []string) error {
 		TurnCredentials: func(ctx context.Context, user string) (raw json.RawMessage, err error) {
 			return mc.TurnCredentials(ctx, user, 0)
 		},
+		WhepTicket: func(app, stream string) (string, error) {
+			return auth.IssueScoped([]byte(cfg.Auth.Secret), auth.RoleViewer, "whep",
+				"whep:"+app+"/"+stream, 10*time.Minute, time.Now())
+		},
 	}
 	if cfg.Record.Auto {
 		hubOpts.Recorder = media.NewRecorder(mc, media.FormatFMP4)

@@ -42,10 +42,11 @@ var (
 
 // Claims 是 token 载荷。
 type Claims struct {
-	Role string `json:"role"`
-	Sub  string `json:"sub,omitempty"`
-	Iat  int64  `json:"iat"`
-	Exp  int64  `json:"exp"` // unix 秒；0=永不过期
+	Role  string `json:"role"`
+	Sub   string `json:"sub,omitempty"`
+	Scope string `json:"scope,omitempty"` // 短时票据的作用域，如 whep:live/main
+	Iat   int64  `json:"iat"`
+	Exp   int64  `json:"exp"` // unix 秒；0=永不过期
 }
 
 // ValidRole 判断角色名是否合法。
@@ -72,6 +73,28 @@ func Issue(secret []byte, role, sub string, ttl time.Duration, now time.Time) (s
 	if ttl > 0 {
 		c.Exp = now.Add(ttl).Unix()
 	}
+	return encode(secret, c)
+}
+
+// IssueScoped 签发带作用域的短时票据，用于把播放权限收窄到单路流，例如
+// scope = "whep:live/main"。票据与普通 token 同格式，有效期必须给定。
+func IssueScoped(secret []byte, role, sub, scope string, ttl time.Duration,
+	now time.Time) (string, error) {
+	if len(secret) == 0 {
+		return "", errors.New("签发密钥为空")
+	}
+	if !ValidRole(role) {
+		return "", fmt.Errorf("%w: %q", ErrRole, role)
+	}
+	if ttl <= 0 {
+		return "", ErrTTL
+	}
+	c := Claims{Role: role, Sub: sub, Scope: scope, Iat: now.Unix(),
+		Exp: now.Add(ttl).Unix()}
+	return encode(secret, c)
+}
+
+func encode(secret []byte, c Claims) (string, error) {
 	raw, err := json.Marshal(c)
 	if err != nil {
 		return "", err

@@ -107,6 +107,11 @@ type Options struct {
 	// 的 payload。为空或返回错误时回 404 "turn not configured"。
 	TurnCredentials func(ctx context.Context, user string) (json.RawMessage, error)
 
+	// WhepTicket 为观看订阅签发短时播放票据（scope=whep:<app>/<stream>），
+	// 随 viewer.subscribed 下发；页面用它走 WHEP，不再把长期 viewer token
+	// 放进 URL。为空时不签发（过渡期仍可用 viewer token）。
+	WhepTicket func(app, stream string) (string, error)
+
 	// Recorder 可空：流推流/停止事件钩子。
 	Recorder RecorderHook
 }

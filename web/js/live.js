@@ -118,6 +118,7 @@ export class LivePlayer {
       app,
       stream,
       whepUrl: p.whepUrl || '',
+      ticket: p.ticket || '',
       state: p.state || 'idle',
     };
     this.active = true;
@@ -173,7 +174,10 @@ export class LivePlayer {
     if (this.whepResource) {
       const url = this.whepResource;
       this.whepResource = null;
-      fetch(url, { method: 'DELETE', keepalive: true, headers: authHeaders() }).catch(() => {});
+      const headers = this.sub && this.sub.ticket
+        ? { Authorization: 'Bearer ' + this.sub.ticket }
+        : authHeaders();
+      fetch(url, { method: 'DELETE', keepalive: true, headers }).catch(() => {});
     }
     if (this.pc) {
       this.pc.ontrack = null;
@@ -222,9 +226,14 @@ export class LivePlayer {
       await pc.setLocalDescription(offer);
       await this._waitIce(pc, 1500);
 
+      // 优先用信令下发的短时播放票据（whep:<app>/<stream>），
+      // 长期 zc1 token 不进媒体请求；票据缺失时退回登录 token（过渡期）。
+      const headers = this.sub.ticket
+        ? { Authorization: 'Bearer ' + this.sub.ticket, 'Content-Type': 'application/sdp' }
+        : authHeaders({ 'Content-Type': 'application/sdp' });
       const res = await fetch(this.sub.whepUrl, {
         method: 'POST',
-        headers: authHeaders({ 'Content-Type': 'application/sdp' }),
+        headers,
         body: pc.localDescription.sdp,
       });
       if (!res.ok) {

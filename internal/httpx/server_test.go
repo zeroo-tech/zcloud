@@ -341,6 +341,42 @@ func TestMediaCorsForCrossOriginWhep(t *testing.T) {
 	}
 }
 
+// ── WHEP 短时票据：绑定 app/stream，作用域外一律 401 ───────────────────────
+
+func TestScopedWhepTicket(t *testing.T) {
+	up := newUpstream(t)
+	env := newEnv(t, up)
+	ticket, err := auth.IssueScoped([]byte(testSecret), auth.RoleViewer, "whep",
+		"whep:live/main", 10*time.Minute, time.Now())
+	if err != nil {
+		t.Fatalf("issue scoped: %v", err)
+	}
+
+	// 作用域内放行，且不落到非 WHEP 路径。
+	rec := do(env.handler, http.MethodPost, "/index/api/whep?app=live&stream=main", ticket)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("scoped ticket on whep: got %d, want 200", rec.Code)
+	}
+
+	// 同一票据换 stream 访问 → 401。
+	rec = do(env.handler, http.MethodPost, "/index/api/whep?app=live&stream=sub", ticket)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("scoped ticket wrong stream: got %d, want 401", rec.Code)
+	}
+
+	// 票据不能用于其他接口。
+	rec = do(env.handler, http.MethodGet, "/api/records?channel=live%2Fmain", ticket)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("scoped ticket on /api: got %d, want 401", rec.Code)
+	}
+
+	// 过渡期：无 scope 的 viewer token 仍可播放。
+	rec = do(env.handler, http.MethodPost, "/index/api/whep?app=live&stream=main", viewerToken(t))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("plain viewer token: got %d, want 200", rec.Code)
+	}
+}
+
 // ── /api/records 契约：参数校验与返回字段形状（页面直接依赖） ────────────────
 
 func TestRecordsContract(t *testing.T) {
