@@ -95,7 +95,7 @@ func (s *Server) Handler() http.Handler {
 	// /api/health 不鉴权：供部署健康检查与负载均衡探活（不泄露敏感信息）。
 	root.Handle("/api/health", apiMux)
 	root.Handle("/api/", s.requireAuth(apiMux))
-	root.Handle("/index/api/", s.requireAuth(apiMux))
+	root.Handle("/index/api/", s.corsMedia(s.requireAuth(apiMux)))
 	root.Handle("/zcs_server/", s.requireAuth(apiMux))
 	root.Handle("/", s.staticHandler())
 	return s.logRequests(root)
@@ -122,6 +122,27 @@ func (s *Server) mediaSecretAllowed(r *http.Request, token string) bool {
 		return false
 	}
 	return strings.HasPrefix(r.URL.Path, "/index/api/whip")
+}
+
+// corsMedia 给 /index/api/* 补跨域头。设备本地管理页（板子 IP）看实时画面时，
+// 浏览器从板子页面跨域 POST /index/api/whep，需要 CORS 预检与 Location 暴露；
+// 鉴权照旧由内层 requireAuth 负责（OPTIONS 预检不携带凭据，直接放行）。
+func (s *Server) corsMedia(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Access-Control-Allow-Origin", "*")
+		h.Set("Access-Control-Expose-Headers", "Location")
+		if r.Method == http.MethodOptions {
+			h.Set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
+			if reqH := r.Header.Get("Access-Control-Request-Headers"); reqH != "" {
+				h.Set("Access-Control-Allow-Headers", reqH)
+			}
+			h.Set("Access-Control-Max-Age", "600")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {

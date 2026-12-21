@@ -288,6 +288,59 @@ func TestProxyReturns502WhenMediaDown(t *testing.T) {
 	}
 }
 
+// ── /index/api/* 跨域：板子本地预览页（不同源）POST WHEP 需要 CORS ──────────
+
+func TestMediaCorsForCrossOriginWhep(t *testing.T) {
+	up := newUpstream(t)
+	env := newEnv(t, up)
+	tok := viewerToken(t)
+
+	// 预检：无 token 也放行，只回 CORS 头，不落到媒体引擎。
+	req := httptest.NewRequest(http.MethodOptions, "/index/api/whep?app=live&stream=main", nil)
+	req.Header.Set("Origin", "http://192.168.1.12")
+	req.Header.Set("Access-Control-Request-Method", "POST")
+	req.Header.Set("Access-Control-Request-Headers", "content-type")
+	rec := httptest.NewRecorder()
+	env.handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("preflight: got %d, want 204", rec.Code)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("preflight allow-origin = %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if !strings.Contains(rec.Header().Get("Access-Control-Allow-Methods"), "POST") {
+		t.Errorf("preflight allow-methods = %q", rec.Header().Get("Access-Control-Allow-Methods"))
+	}
+	if rec.Header().Get("Access-Control-Allow-Headers") != "content-type" {
+		t.Errorf("preflight allow-headers = %q", rec.Header().Get("Access-Control-Allow-Headers"))
+	}
+	if up.count() != 0 {
+		t.Errorf("preflight should not reach media engine, got %d reqs", up.count())
+	}
+
+	// 正式请求带 token：透传到引擎，响应带 CORS 头并暴露 Location。
+	rec = do(env.handler, http.MethodPost,
+		"/index/api/whep?app=live&stream=main&token="+url.QueryEscape(tok), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("whep post: got %d, want 200", rec.Code)
+	}
+	if rec.Header().Get("Access-Control-Allow-Origin") != "*" {
+		t.Errorf("whep allow-origin = %q", rec.Header().Get("Access-Control-Allow-Origin"))
+	}
+	if !strings.Contains(rec.Header().Get("Access-Control-Expose-Headers"), "Location") {
+		t.Errorf("whep expose-headers = %q", rec.Header().Get("Access-Control-Expose-Headers"))
+	}
+	if up.count() != 1 {
+		t.Errorf("whep should reach media engine once, got %d", up.count())
+	}
+
+	// 无 token 的正式请求仍然 401（CORS 不放宽鉴权）。
+	rec = do(env.handler, http.MethodPost, "/index/api/whep?app=live&stream=main", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Errorf("whep without token: got %d, want 401", rec.Code)
+	}
+}
+
 // ── /api/records 契约：参数校验与返回字段形状（页面直接依赖） ────────────────
 
 func TestRecordsContract(t *testing.T) {
