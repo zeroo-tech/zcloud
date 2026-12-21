@@ -86,8 +86,12 @@ allocation_lifetime_sec = 600
 [record]
 # true = 设备流推流上线自动启动 fMP4 录制，停推/离线自动停止
 auto = true
+# true = 设备在线即保持推流并持续录制（不依赖是否有人看预览）；
+# false = 仅有人订阅预览时按需推流并顺带录制；仅 auto=true 时生效
+# 注意容量：1080p/2Mbps 约 18GB/天，按 capacity_gb/retention_days 规划磁盘
+always_on = true
 dir = "./data/record"
 capacity_gb = 30            # 录像总容量上限（0=不限容量，仅按保留期回收）
 retention_days = 3          # 保留最近 N 天（0=不按时间回收）
-slot_max_second = 180       # 单个 fMP4 分片目录最大时长（秒）
+slot_max_second = 600       # 单个 fMP4 分片目录最大时长（秒），默认 10 分钟
 default_format = "fmp4"     # fmp4（网页 HLS 回放）| mp4 | ps

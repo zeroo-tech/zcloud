@@ -196,11 +196,11 @@ func (h *Hub) onDeviceHello(c *conn, m *Message) {
 	}{SessionID: c.sessionID, HeartbeatSec: h.opts.HeartbeatSec, ServerTime: time.Now().UnixMilli()})
 	slog.Info("设备上线", "deviceId", p.DeviceID, "app", app, "streams", n, "session", c.sessionID)
 
-	// 设备重连/重复上线：已有观看者的流立即恢复按需推流。
+	// 设备重连/重复上线：已有观看者（或开启常驻推流）的流立即恢复推流。
 	for _, ds := range c.streams {
 		st := h.findStreamLocked(c.app, ds.stream)
 		if st != nil && st.dev == c && st.state == StateIdle &&
-			h.countWatchersLocked(st.app, st.stream) > 0 {
+			h.shouldKeepPushingLocked(st) {
 			h.streamSendStart(st)
 		}
 	}
@@ -231,10 +231,11 @@ func (h *Hub) onStreamStarted(c *conn, m *Message) {
 		return
 	}
 	st.startDeadline = time.Time{}
+	st.retryAt = time.Time{}
 	if ok {
 		st.state = StatePushing
 		st.pushSince = time.Now()
-		if h.countWatchersLocked(st.app, st.stream) == 0 {
+		if !h.shouldKeepPushingLocked(st) {
 			st.idleDeadline = time.Now().Add(h.opts.IdleStopTimeout)
 		}
 		h.notifyStreamState(st, "pushing", "")
@@ -243,6 +244,9 @@ func (h *Hub) onStreamStarted(c *conn, m *Message) {
 	} else {
 		st.state = StateIdle
 		st.idleDeadline = time.Time{}
+		if h.opts.AlwaysPush && st.dev != nil {
+			st.retryAt = time.Now().Add(h.opts.PushRetryDelay)
+		}
 		if errMsg == "" {
 			errMsg = "push_start failed"
 		}
@@ -267,6 +271,8 @@ func (h *Hub) onStreamStopped(c *conn, m *Message) {
 	h.emitEvent(streamEvent{pushing: false, deviceID: c.deviceID, app: st.app, stream: st.stream})
 	if h.countWatchersLocked(st.app, st.stream) > 0 {
 		h.streamSendStart(st)
+	} else if h.opts.AlwaysPush {
+		st.retryAt = time.Now().Add(h.opts.PushRetryDelay)
 	}
 }
 

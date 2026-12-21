@@ -105,6 +105,7 @@ func runServe(args []string) error {
 		MaxConnections:      cfg.Signaling.MaxConnections,
 		AIDetectEnable:      cfg.Signaling.AIDetectEnable,
 		MediaSecret:         auth.DeriveMediaToken([]byte(cfg.Auth.Secret)),
+		AlwaysPush:          cfg.Record.Auto && cfg.Record.AlwaysOn,
 		PublicURL:           cfg.Server.PublicURL,
 		TurnCredentials: func(ctx context.Context, user string) (raw json.RawMessage, err error) {
 			return mc.TurnCredentials(ctx, user, 0)

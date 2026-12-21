@@ -78,6 +78,13 @@ type Options struct {
 	MaxConnections      int
 	AIDetectEnable      bool
 
+	// AlwaysPush 为 true 时设备上线即保持推流（不依赖观看者），用于云端连续录制；
+	// 仅设备离线或推流失败（按 PushRetryDelay 退避重试）才停。观看者订阅/退订
+	// 不再影响推流生命周期（"按需推流"退化为纯粹的事件视图）。
+	AlwaysPush bool
+	// PushRetryDelay 是 AlwaysPush 模式下推流失败/被设备停止后的重试间隔（默认 5s）。
+	PushRetryDelay time.Duration
+
 	// MediaSecret 是网关→媒体的推流凭据（auth.DeriveMediaToken 派生），
 	// 写入 stream.start 的 token 字段下发给设备；设备 WHIP 推流时以 Bearer 回带。
 	// 不下发给观看端：页面 WHEP 用自己的 zc1 token。
@@ -110,6 +117,7 @@ type streamSlot struct {
 	idleDeadline  time.Time
 	startDeadline time.Time
 	pushSince     time.Time
+	retryAt       time.Time // AlwaysPush 下推流失败后的重试时刻
 }
 
 type ctrlResult struct {
@@ -168,6 +176,9 @@ func NewHub(opts Options) *Hub {
 	}
 	if opts.MaxConnections <= 0 {
 		opts.MaxConnections = 256
+	}
+	if opts.PushRetryDelay <= 0 {
+		opts.PushRetryDelay = 5 * time.Second
 	}
 	h := &Hub{
 		opts:    opts,
@@ -354,7 +365,8 @@ func (h *Hub) reap(now time.Time) {
 	for _, st := range h.streams {
 		watchers := h.countWatchersLocked(st.app, st.stream)
 		if (st.state == StateStarting || st.state == StatePushing) &&
-			!st.idleDeadline.IsZero() && !now.Before(st.idleDeadline) && watchers == 0 {
+			!st.idleDeadline.IsZero() && !now.Before(st.idleDeadline) && watchers == 0 &&
+			!h.opts.AlwaysPush {
 			h.streamSendStop(st)
 		} else if st.state == StateStarting && !st.startDeadline.IsZero() &&
 			!now.Before(st.startDeadline) {
@@ -362,7 +374,13 @@ func (h *Hub) reap(now time.Time) {
 			st.startDeadline = time.Time{}
 			h.notifyStreamState(st, "stopped", "start timeout")
 			h.emitEvent(streamEvent{pushing: false, deviceID: st.deviceID(), app: st.app, stream: st.stream})
+			if h.opts.AlwaysPush && st.dev != nil {
+				st.retryAt = now.Add(h.opts.PushRetryDelay)
+			}
 			slog.Warn("推流启动超时", "app", st.app, "stream", st.stream)
+		} else if h.opts.AlwaysPush && st.state == StateIdle && st.dev != nil &&
+			!st.retryAt.IsZero() && !now.Before(st.retryAt) {
+			h.streamSendStart(st)
 		}
 	}
 }
@@ -510,13 +528,28 @@ func (h *Hub) notifyStreamState(st *streamSlot, state, errMsg string) {
 	}
 }
 
-// streamSendStart 向设备下发按需推流指令（watchers 0→1 或设备重连恢复）。
+// shouldKeepPushingLocked 判断流是否应保持推流：有人在看，或开启常驻推流（连续录制）。
+func (h *Hub) shouldKeepPushingLocked(st *streamSlot) bool {
+	if st == nil {
+		return false
+	}
+	if h.opts.AlwaysPush {
+		return true
+	}
+	return h.countWatchersLocked(st.app, st.stream) > 0
+}
+
+// streamSendStart 向设备下发推流指令（watchers 0→1、设备重连恢复或常驻推流）。
 func (h *Hub) streamSendStart(st *streamSlot) {
 	if st == nil || st.dev == nil {
 		return
 	}
 	whipURL := h.buildMediaURL(st.dev, false, st.app, st.stream)
 	ai := h.opts.AIDetectEnable && h.countAIViewersLocked(st.app, st.stream) > 0
+	reason := "viewer"
+	if h.countWatchersLocked(st.app, st.stream) == 0 && h.opts.AlwaysPush {
+		reason = "record"
+	}
 	type payload struct {
 		Stream   string `json:"stream"`
 		Reason   string `json:"reason"`
@@ -525,13 +558,15 @@ func (h *Hub) streamSendStart(st *streamSlot) {
 		AIDetect bool   `json:"aiDetect"`
 	}
 	h.send(st.dev, TypeStreamStart, "", "", payload{
-		Stream: st.stream, Reason: "viewer", WhipURL: whipURL,
+		Stream: st.stream, Reason: reason, WhipURL: whipURL,
 		Token: h.opts.MediaSecret, AIDetect: ai,
 	})
 	st.state = StateStarting
 	st.startDeadline = time.Now().Add(h.opts.StartTimeout)
 	st.idleDeadline = time.Time{}
-	slog.Info("下发按需推流", "app", st.app, "stream", st.stream, "ai", ai, "device", st.dev.deviceID)
+	st.retryAt = time.Time{}
+	slog.Info("下发推流指令", "app", st.app, "stream", st.stream, "reason", reason,
+		"ai", ai, "device", st.dev.deviceID)
 }
 
 // streamSendStop 向设备下发停推指令。
@@ -546,6 +581,7 @@ func (h *Hub) streamSendStop(st *streamSlot) {
 	st.state = StateStopping
 	st.idleDeadline = time.Time{}
 	st.startDeadline = time.Time{}
+	st.retryAt = time.Time{}
 	slog.Info("下发空闲停推", "app", st.app, "stream", st.stream)
 }
 
@@ -577,6 +613,7 @@ func (h *Hub) detachDeviceStreams(dev *conn, notify bool) {
 		st.state = StateIdle
 		st.idleDeadline = time.Time{}
 		st.startDeadline = time.Time{}
+		st.retryAt = time.Time{}
 		st.aiSent = false
 		if notify {
 			h.notifyStreamState(st, "stopped", "device offline")
@@ -596,6 +633,9 @@ func (h *Hub) streamAfterViewerLeft(st *streamSlot) {
 		return
 	}
 	h.streamSyncAI(st)
+	if h.opts.AlwaysPush {
+		return
+	}
 	watchers := h.countWatchersLocked(st.app, st.stream)
 	if watchers == 0 && (st.state == StateStarting || st.state == StatePushing) {
 		st.idleDeadline = time.Now().Add(h.opts.IdleStopTimeout)

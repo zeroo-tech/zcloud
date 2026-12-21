@@ -491,3 +491,55 @@ func TestStartTimeout(t *testing.T) {
 		t.Fatalf("stream.state after start timeout: %s", st.Payload)
 	}
 }
+
+func TestAlwaysPushWithoutViewers(t *testing.T) {
+	opts := baseOpts()
+	opts.AlwaysPush = true
+	opts.PushRetryDelay = 80 * time.Millisecond
+	rec := &fakeRecorder{}
+	opts.Recorder = rec
+	_, base := startTestServer(t, opts)
+
+	dev := dialClient(t, base, auth.RoleDevice, "door-1")
+	helloDevice(t, dev, "door-1", false)
+
+	// 无观看者：设备上线即收到 stream.start（reason=record），带推流凭据。
+	start := dev.waitType(TypeStreamStart, time.Second)
+	if r := PayloadString(start.Payload, "reason"); r != "record" {
+		t.Fatalf("stream.start reason = %q, want record", r)
+	}
+	if tok := PayloadString(start.Payload, "token"); tok != "media-secret" {
+		t.Fatalf("stream.start token = %q, want media-secret", tok)
+	}
+	dev.send(TypeStreamStarted, "", "", map[string]any{"stream": "main", "ok": true})
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) {
+		if p, _ := rec.counts(); p == 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if p, _ := rec.counts(); p != 1 {
+		t.Fatalf("recorder pushing = %d, want 1", p)
+	}
+
+	// 超过空闲停推超时也不应收到 stream.stop（常驻推流）。
+	dev.expectNone(TypeStreamStop, 3*opts.IdleStopTimeout)
+
+	// 设备主动停推（设备侧异常）→ 退避后自动重新下发 stream.start。
+	dev.send(TypeStreamStopped, "ss1", "", map[string]any{"stream": "main", "ok": true})
+	again := dev.waitType(TypeStreamStart, time.Second)
+	if PayloadString(again.Payload, "stream") != "main" {
+		t.Fatalf("retry stream.start payload: %s", again.Payload)
+	}
+	dev.send(TypeStreamStarted, "", "", map[string]any{"stream": "main", "ok": true})
+
+	// 观看者订阅/退订不影响推流：退订后设备不收到 stream.stop。
+	viewer := dialClient(t, base, auth.RoleViewer, "alice")
+	subscribeViewer(t, viewer, false)
+	viewer.send(TypeViewerUnsubscribe, "u1", "", map[string]any{"app": "live", "stream": "main"})
+	dev.expectNone(TypeStreamStop, 3*opts.IdleStopTimeout)
+	if p, _ := rec.counts(); p != 2 {
+		t.Fatalf("recorder pushing = %d, want 2", p)
+	}
+}

@@ -124,13 +124,16 @@ type TurnConfig struct {
 type RecordConfig struct {
 	// Auto=true 时设备流上线后自动为该通道启动录制，离线后停止。
 	Auto bool `toml:"auto"`
+	// AlwaysOn=true 且 Auto=true 时，设备上线即保持推流并持续录制（不依赖是否有人
+	// 观看预览）；false 则仅在有人订阅预览时按需推流并顺带录制。
+	AlwaysOn bool `toml:"always_on"`
 	// Dir 录像根目录。
 	Dir string `toml:"dir"`
 	// CapacityGB 录像容量上限（0=不限，仅按保留期回收）。
 	CapacityGB uint64 `toml:"capacity_gb"`
 	// RetentionDays 保留天数（0=不按时间回收）。
 	RetentionDays int `toml:"retention_days"`
-	// SlotMaxSecond 单个 fMP4 分片目录的最长时长。
+	// SlotMaxSecond 单个 fMP4 分片目录的最长时长（秒）。默认 600（10 分钟）。
 	SlotMaxSecond int `toml:"slot_max_second"`
 	// DefaultFormat 默认录制格式：fmp4（网页回放）| mp4 | ps。
 	DefaultFormat string `toml:"default_format"`
@@ -187,10 +190,11 @@ func Default() Config {
 		},
 		Record: RecordConfig{
 			Auto:          true,
+			AlwaysOn:      true,
 			Dir:           "./data/record",
 			CapacityGB:    30,
 			RetentionDays: 3,
-			SlotMaxSecond: 180,
+			SlotMaxSecond: 600,
 			DefaultFormat: "fmp4",
 		},
 	}
