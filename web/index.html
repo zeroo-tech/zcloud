@@ -1,0 +1,153 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>zcloud · 云端监控</title>
+  <link rel="stylesheet" href="/style.css">
+  <!-- hls.js 1.5.20（Apache-2.0），仅回放页使用 -->
+  <script src="/vendor/hls.min.js"></script>
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">zcloud<span class="ver" id="verText"></span></div>
+
+  <div class="stream-pick">
+    <label for="streamSelect">设备流</label>
+    <select id="streamSelect">
+      <option value="">（暂无在线设备）</option>
+    </select>
+    <span class="badge state-idle" id="streamState">--</span>
+    <span class="muted" id="streamMeta"></span>
+  </div>
+
+  <div class="conn">
+    <span class="dot" id="wsDot"></span><span id="wsText">信令未连接</span>
+    <span class="dot" id="mediaDot"></span><span id="mediaText">媒体 --</span>
+    <button class="btn ghost" id="btnToken" type="button">令牌</button>
+  </div>
+</header>
+
+<div id="tokenBar" class="token-bar hidden">
+  <input id="tokenInput" type="password" placeholder="粘贴访问令牌（viewer token）" autocomplete="off">
+  <button id="tokenSave" class="btn primary" type="button">保存并连接</button>
+  <button id="tokenClear" class="btn ghost" type="button">清除</button>
+  <span class="muted" id="tokenHint">令牌只保存在本机浏览器 localStorage。</span>
+</div>
+
+<nav class="tabs" id="tabs">
+  <button class="tab active" data-tab="live" type="button">实时预览</button>
+  <button class="tab" data-tab="playback" type="button">录像回放</button>
+  <button class="tab" data-tab="control" type="button">设备控制</button>
+</nav>
+
+<main>
+  <!-- ══ 实时预览 ══ -->
+  <section class="panel active" id="panel-live">
+    <div class="stage" id="liveStage">
+      <video id="liveVideo" playsinline muted autoplay></video>
+      <canvas id="aiCanvas"></canvas>
+      <div class="stage-empty" id="liveEmpty">选择设备流后点击“开始预览”</div>
+      <div class="stage-msg" id="liveMsg"></div>
+    </div>
+    <div class="toolbar">
+      <button class="btn primary" id="btnLiveStart" type="button">开始预览</button>
+      <button class="btn" id="btnLiveStop" type="button" disabled>停止</button>
+      <label class="check"><input type="checkbox" id="aiToggle" checked> 检测框叠加</label>
+      <span class="muted grow" id="liveStats"></span>
+    </div>
+  </section>
+
+  <!-- ══ 录像回放 ══ -->
+  <section class="panel" id="panel-playback">
+    <div class="toolbar">
+      <label for="pbChannel">通道</label>
+      <select id="pbChannel"><option value="">全部</option></select>
+      <label for="pbDate">日期</label>
+      <input type="date" id="pbDate">
+      <button class="btn primary" id="pbQuery" type="button">查询</button>
+      <label for="pbSpeed">倍速</label>
+      <select id="pbSpeed">
+        <option value="0.5">0.5x</option>
+        <option value="1" selected>1x</option>
+        <option value="2">2x</option>
+        <option value="4">4x</option>
+      </select>
+      <span class="muted grow" id="pbInfo"></span>
+    </div>
+    <div class="timeline" id="pbTimeline" title="当天 24 小时录像分布"></div>
+    <div class="playback-body">
+      <div class="stage small">
+        <video id="pbVideo" controls playsinline></video>
+        <div class="stage-empty" id="pbEmpty">选择右侧录像片段开始回放</div>
+        <div class="stage-msg" id="pbMsg"></div>
+      </div>
+      <ul class="rec-list" id="pbList"></ul>
+    </div>
+  </section>
+
+  <!-- ══ 设备控制（通道统一走 control.request，设备端未实现时提示“设备不支持”）══ -->
+  <section class="panel" id="panel-control">
+    <div class="control-grid">
+      <div class="card">
+        <h3>云台控制 <span class="tag">channel: ptz</span></h3>
+        <div class="ptz-pad">
+          <button class="btn ptz" data-ptz="up-left" type="button">↖</button>
+          <button class="btn ptz" data-ptz="up" type="button">▲</button>
+          <button class="btn ptz" data-ptz="up-right" type="button">↗</button>
+          <button class="btn ptz" data-ptz="left" type="button">◀</button>
+          <button class="btn ptz" data-ptz="stop" type="button">■</button>
+          <button class="btn ptz" data-ptz="right" type="button">▶</button>
+          <button class="btn ptz" data-ptz="down-left" type="button">↙</button>
+          <button class="btn ptz" data-ptz="down" type="button">▼</button>
+          <button class="btn ptz" data-ptz="down-right" type="button">↘</button>
+        </div>
+        <div class="row">
+          <button class="btn" data-ptz="zoom-in" type="button">变倍 +</button>
+          <button class="btn" data-ptz="zoom-out" type="button">变倍 −</button>
+          <button class="btn" data-ptz="focus-near" type="button">聚焦 +</button>
+          <button class="btn" data-ptz="focus-far" type="button">聚焦 −</button>
+        </div>
+        <div class="row">
+          <select id="ptzPreset">
+            <option value="1">预置位 1</option>
+            <option value="2">预置位 2</option>
+            <option value="3">预置位 3</option>
+            <option value="4">预置位 4</option>
+          </select>
+          <button class="btn" id="ptzPresetCall" type="button">调用</button>
+          <button class="btn" id="ptzPresetSet" type="button">设置</button>
+        </div>
+        <p class="muted">设备端 PTZ 实现后即生效；当前设备未实现时返回“设备不支持”。</p>
+      </div>
+
+      <div class="card">
+        <h3>对讲 <span class="tag">channel: talk</span></h3>
+        <p class="muted">对讲需要 HTTPS 页面与麦克风授权；设备端对讲实现后启用（本期预留 UI 与协议槽位）。</p>
+        <div class="row">
+          <button class="btn" id="talkStart" type="button" disabled>按住说话</button>
+          <button class="btn ghost" id="talkStop" type="button" disabled>停止</button>
+        </div>
+        <p class="muted" id="talkHint"></p>
+      </div>
+
+      <div class="card">
+        <h3>AI 规则 <span class="tag">channel: ai</span></h3>
+        <label class="switch"><input type="checkbox" data-ai-rule="person"> 人形检测</label>
+        <label class="switch"><input type="checkbox" data-ai-rule="motion" checked> 移动侦测</label>
+        <label class="switch"><input type="checkbox" data-ai-rule="face"> 人脸检测</label>
+        <label class="switch"><input type="checkbox" data-ai-rule="vehicle"> 车辆检测</label>
+        <p class="muted">规则开关走统一控制通道下发，设备端未实现时返回“设备不支持”。</p>
+      </div>
+
+      <div class="card">
+        <h3>控制回执</h3>
+        <pre class="log" id="controlLog">（暂无）</pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="/js/app.js"></script>
+</body>
+</html>
