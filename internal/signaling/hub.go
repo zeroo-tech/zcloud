@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -78,6 +79,13 @@ type Options struct {
 	MaxConnections      int
 	AIDetectEnable      bool
 
+	// AllowedOrigins 是浏览器 WebSocket 的 Origin 白名单（形如
+	// "https://cam.example.com" 或裸主机名 "cam.example.com"）。
+	// 为空表示不校验（兼容开发期）；设备等非浏览器客户端不带 Origin，始终放行。
+	AllowedOrigins []string
+	// MaxConnsPerIP 限制单 IP 的并发信令连接数（0 表示使用默认 32）。
+	MaxConnsPerIP int
+
 	// AlwaysPush 为 true 时设备上线即保持推流（不依赖观看者），用于云端连续录制；
 	// 仅设备离线或推流失败（按 PushRetryDelay 退避重试）才停。观看者订阅/退订
 	// 不再影响推流生命周期（"按需推流"退化为纯粹的事件视图）。
@@ -148,12 +156,13 @@ type Hub struct {
 	opts    Options
 	started time.Time
 
-	mu       sync.Mutex
-	conns    map[*conn]struct{}
-	streams  map[string]*streamSlot
-	pending  map[string]*pendingCtrl
-	sessSeq  uint32
-	stopping bool
+	mu        sync.Mutex
+	conns     map[*conn]struct{}
+	connsByIP map[string]int // 单 IP 并发连接计数（连接建立/关闭时维护）
+	streams   map[string]*streamSlot
+	pending   map[string]*pendingCtrl
+	sessSeq   uint32
+	stopping  bool
 
 	events chan streamEvent
 	stopCh chan struct{}
@@ -177,17 +186,21 @@ func NewHub(opts Options) *Hub {
 	if opts.MaxConnections <= 0 {
 		opts.MaxConnections = 256
 	}
+	if opts.MaxConnsPerIP <= 0 {
+		opts.MaxConnsPerIP = 32
+	}
 	if opts.PushRetryDelay <= 0 {
 		opts.PushRetryDelay = 5 * time.Second
 	}
 	h := &Hub{
-		opts:    opts,
-		started: time.Now(),
-		conns:   make(map[*conn]struct{}),
-		streams: make(map[string]*streamSlot),
-		pending: make(map[string]*pendingCtrl),
-		events:  make(chan streamEvent, 128),
-		stopCh:  make(chan struct{}),
+		opts:      opts,
+		started:   time.Now(),
+		conns:     make(map[*conn]struct{}),
+		connsByIP: make(map[string]int),
+		streams:   make(map[string]*streamSlot),
+		pending:   make(map[string]*pendingCtrl),
+		events:    make(chan streamEvent, 128),
+		stopCh:    make(chan struct{}),
 	}
 	h.wg.Add(2)
 	go h.reaperLoop()
@@ -218,7 +231,38 @@ func (h *Hub) Close() {
 
 // HandleWS 完成 WebSocket 升级并进入该连接的读写循环（阻塞到连接结束）。
 // claims 是已在握手阶段校验通过的 token 载荷。
+// originAllowed 校验浏览器 WS 的 Origin；设备等非浏览器客户端不带 Origin，始终放行。
+func (h *Hub) originAllowed(origin string) bool {
+	origin = strings.TrimSpace(origin)
+	if origin == "" || len(h.opts.AllowedOrigins) == 0 {
+		return true
+	}
+	u, err := url.Parse(origin)
+	if err != nil {
+		return false
+	}
+	host := strings.ToLower(u.Hostname())
+	for _, a := range h.opts.AllowedOrigins {
+		a = strings.ToLower(strings.TrimSpace(a))
+		if a == "*" || a == host || a == strings.ToLower(u.Host) {
+			return true
+		}
+		if strings.HasPrefix(a, "*.") && strings.HasSuffix(host, a[1:]) {
+			return true
+		}
+	}
+	return false
+}
+
+func hostOnly(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		return host
+	}
+	return addr
+}
+
 func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request, claims *auth.Claims) {
+	ip := hostOnly(r.RemoteAddr)
 	h.mu.Lock()
 	if h.stopping {
 		h.mu.Unlock()
@@ -230,13 +274,21 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request, claims *auth.Clai
 		http.Error(w, "too many connections", http.StatusServiceUnavailable)
 		return
 	}
+	if h.connsByIP[ip] >= h.opts.MaxConnsPerIP {
+		h.mu.Unlock()
+		slog.Warn("单 IP 信令连接超限", "ip", ip, "limit", h.opts.MaxConnsPerIP)
+		http.Error(w, "too many connections from this ip", http.StatusTooManyRequests)
+		return
+	}
 	h.mu.Unlock()
 
 	up := websocket.Upgrader{
 		ReadBufferSize:  4096,
 		WriteBufferSize: 4096,
-		// 页面可能来自不同域/端口，跨域由 token 控制；不额外做 Origin 白名单。
-		CheckOrigin: func(*http.Request) bool { return true },
+		// 页面跨域由 token + 配置的 Origin 白名单共同控制（安全文档 M2）。
+		CheckOrigin: func(r *http.Request) bool {
+			return h.originAllowed(r.Header.Get("Origin"))
+		},
 	}
 	ws, err := up.Upgrade(w, r, nil)
 	if err != nil {
@@ -262,7 +314,9 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request, claims *auth.Clai
 	}
 	h.sessSeq++
 	c.sessionID = fmt.Sprintf("sess-%08x", h.sessSeq)
+	c.ip = ip
 	h.conns[c] = struct{}{}
+	h.connsByIP[ip]++
 	sid := c.sessionID
 	h.mu.Unlock()
 
@@ -282,6 +336,13 @@ func (h *Hub) removeConn(c *conn) {
 		return
 	}
 	delete(h.conns, c)
+	if c.ip != "" {
+		if n := h.connsByIP[c.ip] - 1; n > 0 {
+			h.connsByIP[c.ip] = n
+		} else {
+			delete(h.connsByIP, c.ip)
+		}
+	}
 	c.closing = true
 
 	// 清理该观看连接发起的在途控制请求。

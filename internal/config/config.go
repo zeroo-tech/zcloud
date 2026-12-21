@@ -66,6 +66,10 @@ type SignalingConfig struct {
 	MaxConnections      int    `toml:"max_connections"`
 	ControlTimeoutSec   int    `toml:"control_timeout_sec"`
 	AIDetectEnable      bool   `toml:"ai_detect_enable"`
+	// AllowedOrigins 浏览器 WS 的 Origin 白名单；空 = 不校验（开发期）。
+	AllowedOrigins []string `toml:"allowed_origins"`
+	// MaxConnsPerIP 单 IP 并发信令连接上限；0 = 默认 32。
+	MaxConnsPerIP int `toml:"max_conns_per_ip"`
 }
 
 // MediaConfig 媒体引擎（zmedia-fusion 子进程）配置。

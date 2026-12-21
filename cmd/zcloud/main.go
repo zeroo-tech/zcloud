@@ -104,6 +104,8 @@ func runServe(args []string) error {
 		MaxViewersPerStream: cfg.Signaling.MaxViewersPerStream,
 		MaxConnections:      cfg.Signaling.MaxConnections,
 		AIDetectEnable:      cfg.Signaling.AIDetectEnable,
+		AllowedOrigins:      cfg.Signaling.AllowedOrigins,
+		MaxConnsPerIP:       cfg.Signaling.MaxConnsPerIP,
 		MediaSecret:         auth.DeriveMediaToken([]byte(cfg.Auth.Secret)),
 		AlwaysPush:          cfg.Record.Auto && cfg.Record.AlwaysOn,
 		PublicURL:           cfg.Server.PublicURL,
