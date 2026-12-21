@@ -6,7 +6,7 @@
 ## 0. 目标与已确认决策
 
 1. **云端信令统一用 Go 重写**（`internal/signaling`），替换 `zeroo-media-fusion/modules/signaling`（C 模块）与更早的 Node.js 信令。协议沿用 `libs/zsignal` v1（WebSocket JSON 信封 + 消息类型），设备端 `zsmart-device` 的 zsig 客户端与协议字段**零改动**。
-2. **zeroo-media-fusion 里的 C 信令模块不动**：保留不删、不修 bug，云端不加载它（生成配置里 `[signaling] enable = 0`）；后续只维护客户端（`libs/zsignal`）。
+2. **zeroo-media-fusion 里的 C 信令服务端已删除**：`modules/signaling`、旧观看页 `www/`、旧云部署目录 `deploy-cloud/` 与 `[signaling]` 配置均已清理（设计稿归档在 `docs/history/zeroo信令系统设计与实施计划.md`）；`zeroo-media-fusion` 只保留引擎与客户端 `libs/zsignal`（设备端在用）。
 3. **zcloud 内嵌 zeroo-media-fusion 作为媒体引擎**：WHIP 推入 / WHEP 播放 / ICE / DTLS-SRTP / 内嵌 TURN（**替代 coturn**）/ 云端 fMP4 录像与 HLS 回放。**zeroo-media-fusion 源码不进 zcloud 仓库**，构建时通过 `MF_DIR` / `MF_DIST` 收集产物。
 4. **页面做完整**：实时预览（WHEP + 检测框叠加 + 统计）、录像回放（fMP4 → HLS）、设备控制（统一 `control.request` 通道，PTZ/对讲/AI 规则）。
 5. **分支约定**：zcloud 统一以 `dev` 为开发主干，`main` 废弃。
@@ -75,7 +75,7 @@ zcloud/
 │  └─ httpx/server.go            路由、鉴权中间件、静态页、/index/api 与 /zcs_server 反代
 ├─ web/                          页面（原生 ES Modules，无构建步骤）
 │  ├─ index.html / style.css
-│  ├─ js/{app,api,ws,live,playback,control}.js
+│  ├─ js/{app,api,ws,live,playback,control,ui}.js
 │  └─ vendor/hls.min.js          hls.js 1.5.20（Apache-2.0，回放用）
 ├─ conf/
 │  ├─ zcloud.toml.example        Go 配置模板（含逐项注释）
@@ -137,6 +137,7 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
   - `viewer.subscribe` / `p2p.request` 且流为 `idle` → 立即 `stream.start`，起 `start_timeout`（默认 20s）等 `stream.started`；超时置 `idle` 并推 `stream.state(stopped,"start timeout")`。
   - 设备 `stream.started ok=true` → `pushing` 并推 `stream.state`，同时触发录制钩子（自动起 fMP4 录制）。
   - watchers 归零（退订/断开）→ 起 `idle_stop_timeout`（默认 15s）→ `stream.stop`；`stream.stopped` 后若有观看者自动重新 `stream.start`。
+  - **常驻推流（`record.always_on=true`，默认）**：设备上线即 `stream.start`（`reason:"record"`）并保持，不依赖观看者；退订不再触发空闲停推；设备主动停推/推流失败/启动超时按 `push_retry_delay`（默认 5s）自动重新 `stream.start`；只有设备离线才停。观看者订阅/退订只影响 `ai.subscribe` 与 WHEP。`always_on=false` 恢复为"有人看才推、顺带录"。
   - 设备离线/被踢 → 摘流、推 `stream.state(stopped,"device offline")`、向订阅者推 `p2p.closed(reason:"device offline")`、触发录制停止。
 - 并发模型：每连接读协程 + 写协程（gorilla/websocket）；Hub 单锁保护全部表；发送走每连接有界队列（256 条，满则判定慢客户端断开），**临界区内不做任何阻塞 IO**。
 - 巡检协程每秒轮询：控制超时（默认 30s → `error 504`）、设备心跳超时、启动超时、空闲停推。
@@ -165,13 +166,14 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
   - `[signaling] enable = 0`（信令只走 Go）
   - `[webrtc] enable = 1` + `bind = 0.0.0.0`（HTTP 只绑回环，但 WebRTC UDP 必须对外收流，引擎需含 `[webrtc] bind` 支持）+ `advertise_host = <公网 IP>`
   - `[turn] enable = 1` + `external_ip` + `relay_port_min/max` + `secret=<自动随机>`（临时凭证签发/校验同进程内闭环）
-  - `[storage] dir=<record.dir> capacity_gb=30 retention_days=3 default_format=fmp4 source=inproc`、`[db] auto_resume=1`
+  - `[storage] dir=<record.dir> capacity_gb=<record.capacity_gb> retention_days=<record.retention_days> slot_max_second=<record.slot_max_second> default_format=fmp4 source=inproc`、`[db] auto_resume=1`
   - `[server] bind=127.0.0.1`（只允许 Go 反代访问）、`[ports] http=<http_addr 端口> rtsp=0 rtmp=0`；`[api] secret` 取自 `media.api_secret`，留空即仅回环可访问（zcloud 调引擎、反代时自动带上该 secret）
 - 云端录制自动启停（`internal/media/recorder.go`，实现 `signaling.RecorderHook`）：
   - 设备流进入 `pushing` → `GET /index/api/storage/record/start?channel=<stream>&format=3`
   - 流停止/离线 → `GET /index/api/storage/record/stop?channel=<stream>`
   - 录像目录：`<record.dir>/fmp4/<stream>/<YYYY-MM-DD>/<HHMMSS>/{index.m3u8,init.mp4,00000.m4s,...}`
-  - 保留策略由存储模块回收（`retention_days=3` / `capacity_gb=30`）。
+  - 分片时长由 `record.slot_max_second` 控制（默认 600 = 10 分钟/片）；`[storage] max_second` 到点轮转新目录。
+  - 保留策略由存储模块回收（`retention_days` / `capacity_gb`）。`always_on=false` 恢复原按需推流+录制。容量参考：主码流 1080p/2Mbps ≈ 18GB/天，生产 30GB 盘（可用 24GB）下 `capacity_gb=20` ≈ 约 1 天滚动覆盖。
 - TURN 凭证：信令 `turn.credentials` 与 `/api/turn` 都转调 `/index/api/turn/credentials`；coturn 从部署清单移除，防火墙只需 8089/TCP + 3478/UDP + 50000–51200/UDP。
 - 产物收集：`scripts/build-media.sh` 只收 `zmedia-fusion`、`libzms/libznet/libzbase.so` 与 `libzms_{webrtc,storage,webapi,http_play}.so`（**不含** `libzms_signaling.so`），布局为 `media/bin/{zmedia-fusion,*.so,modules/*.so}`（与引擎的 `<exe>/modules` 加载约定一致）。
 
@@ -223,13 +225,16 @@ VERSION
 
 ## 7. 页面设计（web/）
 
-原生 ES Modules，无构建步骤，所有请求同源：`/api/*`、`/ws`、`/index/api/*`、`/zcs_server/*`。令牌存 `localStorage`（`zcloud.token`），支持 `?token=` 一次性注入；顶部输入栏保存/清除。
+原生 ES Modules，无构建步骤，所有请求同源：`/api/*`、`/ws`、`/index/api/*`、`/zcs_server/*`。令牌存 `localStorage`（`zcloud.token`），支持 `?token=` 一次性注入。页面按 C 端观看体验设计（参考 `docs/zcloud_c.html` 视觉稿，纯本地 CSS + 内联 SVG 图标，无外部 CDN/字体，可离线部署）：深色影音舞台 + 单一 16:9 画面 + 底部悬浮玻璃控制条 + 侧边抽屉（移动端为底部抽屉）。
 
-- **顶栏**：设备流选择（来自 `stream.list`/`/api/streams`）、流状态徽标（`stream.state` 实时更新）、信令连接灯、媒体健康灯（10s 轮询 `/api/health`）、令牌按钮。
-- **实时预览（live.js）**：`viewer.subscribe(app,stream,aiDetect)` → 等 `state=pushing` → WHEP POST（`Authorization: Bearer`）建 `RTCPeerConnection`，`Location` 作为资源 URL 以便 DELETE；失败按 1.5s×5 重试；`ai.detect` 在 canvas 上按 `object-fit: contain` 映射绘制检测框（1.5s 无更新自动消失）；`getStats` 每秒展示分辨率/帧率/码率/丢包；`stream.state` 变化联动（停推自动断流，重新推流自动重连 WHEP）；切换/停止发 `viewer.unsubscribe` + DELETE WHEP；信令重连后自动重新订阅恢复。
-- **录像回放（playback.js）**：通道 + 日期查询 `/api/records` → 24h 时间轴 + 列表（时间段/时长/大小/格式）；点击 fMP4 段 → `/api/records/{id}/playlist` → `hls.js` 加载 `/zcs_server/hls/<id>/index.m3u8`（`xhrSetup` 统一加 `Authorization`）；倍速切换；PS/MP4 段标记不可网页回放并给明确提示。
-- **设备控制（control.js）**：固定 `channel`：`ptz`（方向/变倍/聚焦/预置位）、`talk`（预留，提示需 HTTPS + 设备端实现）、`ai`（规则开关占位）。全部经 `control.request` 并显示回执：`{ok:false,error:"unsupported"}` → “设备不支持该控制”；30s 无应答超时提示。右侧保留回执日志。
-- 移动端：`@media` 单列布局，回放列表移到播放器下方。
+- **顶栏**：设备选择器（按 `deviceId` 聚合 `/api/streams` + `viewer.list`，显示在线状态）、状态胶囊（实时中/回放中/已离线/连接中/未连接，点击展开网络诊断：传输方式、信令状态、码率、分辨率/帧率、端到端 RTT）、画质切换（流畅 `sub` / 高清 `main`，设备无该路流时提示并保持原画质）、画中画、设置抽屉入口。
+- **实时预览（live.js）**：`viewer.subscribe(app,stream,aiDetect)` → 等 `state=pushing` → WHEP POST（`Authorization: Bearer`）建 `RTCPeerConnection`，`Location` 作为资源 URL 以便 DELETE；失败按 1.5s×5 重试；`ai.detect` 在 canvas 上按 `object-fit: contain` 映射绘制检测框（1.5s 无更新自动消失，右上角 AI 框开关）；`getStats` 每秒回调 `onStats`（码率/帧率/分辨率/丢包/RTT）；`stream.state` 变化联动（停推自动断流，重新推流自动重连 WHEP）；切换/停止发 `viewer.unsubscribe` + DELETE WHEP；信令重连后自动重新订阅恢复；设备离线（`online=false` 持续 5s）显示离线遮罩与“重新连接”。
+- **画面工具**：时间戳 + 本地录屏计时（`MediaRecorder`，结束后下载 webm/mp4）；声音开关（默认静音自动播放）；截图（当前画面 → PNG 下载 + 闪光反馈）；本地录屏；全屏；画中画（`requestPictureInPicture`）。
+- **云台（control.js 通道 `ptz`）**：画面左下角可折叠云台面板：方向/归位/变倍/预置位（门口/玄关/走廊），经 `control.request` 下发，设备未实现时提示“设备暂不支持”。
+- **对讲（通道 `talk`）**：底部中央“按住对讲”按钮，按下发 `talk start`、松开发 `talk stop`；HTTP 页面提示需 HTTPS 授权麦克风；设备未实现时提示不支持。
+- **录像回放（playback.js，回放抽屉）**：按当前设备流通道 + 日期（今天/往前 6 天，前后切换）查询 `/api/records` → 24h 时间轴（可回放蓝色、录制中红色、非 fMP4 灰色）+ 片段卡片列表（倒序、时长/大小/格式/标签）；点击 fMP4 段 → `/api/records/{id}/playlist` → `hls.js` 加载 `/zcs_server/hls/<id>/index.m3u8`（`xhrSetup` 统一加 `Authorization`）在主画面播放：回放横幅（时间 + 返回直播）、进度条（播放/暂停、点击跳转、时间）、倍速 1x/2x/4x；回放时隐藏直播叠加并静音直播；关闭抽屉或返回直播即退出回放。PS/MP4 段标记不可网页回放并给明确提示。
+- **设置抽屉**：访问令牌（保存并连接 / 清除，首次访问自动打开）；AI 规则开关（人形/移动/人脸/车辆 → `control.request` 通道 `ai`，失败回滚）；高级诊断（工程师模式，默认折叠）：版本、流路径、编解码、媒体状态、信令状态 + 控制回执日志（最近 80 条，可清空）。
+- 移动端：`@media` 下视频全宽、抽屉改为底部 72dvh 上滑面板、顶栏隐藏次要按钮。
 
 ## 8. 里程碑与当前状态
 
