@@ -82,6 +82,8 @@ type MediaConfig struct {
 	// HTTPAddr 子进程 HTTP 监听地址（仅回环），同时是 Go 反代目标。
 	HTTPAddr string `toml:"http_addr"`
 	// APISecret 写入媒体引擎 [api] secret；留空则只允许回环访问（默认安全）。
+	// 注意：设备 WHIP 推流用的网关凭据由 auth.secret 派生（auth.DeriveMediaToken），
+	// 与该字段无关，无需也不应把 api_secret 下发给设备/页面。
 	APISecret string `toml:"api_secret"`
 	// PublicIP 媒体面对外公告 IP；留空时从 Server.PublicURL 推导，再空则回退 127.0.0.1。
 	PublicIP      string `toml:"public_ip"`

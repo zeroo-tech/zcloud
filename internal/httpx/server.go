@@ -35,22 +35,24 @@ const claimsKey ctxKey = "claims"
 
 // Server 汇总所有 HTTP 处理逻辑。
 type Server struct {
-	cfg    *config.Config
-	hub    *signaling.Hub
-	api    *api.Server
-	secret []byte
-	proxy  *httputil.ReverseProxy
-	webDir string
+	cfg        *config.Config
+	hub        *signaling.Hub
+	api        *api.Server
+	secret     []byte
+	mediaToken string
+	proxy      *httputil.ReverseProxy
+	webDir     string
 }
 
 // New 构造 HTTP 入口。
 func New(cfg *config.Config, hub *signaling.Hub, apiSrv *api.Server) *Server {
 	s := &Server{
-		cfg:    cfg,
-		hub:    hub,
-		api:    apiSrv,
-		secret: []byte(cfg.Auth.Secret),
-		webDir: cfg.Server.WebDir,
+		cfg:        cfg,
+		hub:        hub,
+		api:        apiSrv,
+		secret:     []byte(cfg.Auth.Secret),
+		mediaToken: auth.DeriveMediaToken([]byte(cfg.Auth.Secret)),
+		webDir:     cfg.Server.WebDir,
 	}
 	s.proxy = s.newProxy()
 	return s
@@ -62,6 +64,13 @@ func (s *Server) newProxy() *httputil.ReverseProxy {
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
 			pr.Out.Host = target.Host
+			// 媒体引擎配置了 [api] secret 时，由网关统一补上 secret 参数
+			// （反代前已做过用户鉴权，浏览器/设备无需知道该密钥）。
+			if sec := s.cfg.Media.APISecret; sec != "" {
+				q := pr.Out.URL.Query()
+				q.Set("secret", sec)
+				pr.Out.URL.RawQuery = q.Encode()
+			}
 		},
 		FlushInterval: 100 * time.Millisecond,
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
@@ -102,18 +111,17 @@ func tokenFromRequest(r *http.Request) string {
 	return r.URL.Query().Get("token")
 }
 
-// mediaSecretAllowed WHIP/WHEP 路径允许用媒体内部密钥（signaling 下发给设备/页面的
-// token 字段）代替用户 token，仅限这两类路径。
+// mediaSecretAllowed 允许设备用 stream.start 下发的网关推流凭据（auth.DeriveMediaToken
+// 派生，与 auth.secret 绑定）代替用户 token 调 WHIP 推流，仅限 /index/api/whip*。
+// 观看端（WHEP）与其余接口一律用各自的 zc1 token。
 func (s *Server) mediaSecretAllowed(r *http.Request, token string) bool {
-	sec := s.cfg.Media.APISecret
-	if sec == "" || token == "" {
+	if s.mediaToken == "" || token == "" {
 		return false
 	}
-	if subtle.ConstantTimeCompare([]byte(token), []byte(sec)) != 1 {
+	if subtle.ConstantTimeCompare([]byte(token), []byte(s.mediaToken)) != 1 {
 		return false
 	}
-	p := r.URL.Path
-	return strings.HasPrefix(p, "/index/api/whip") || strings.HasPrefix(p, "/index/api/whep")
+	return strings.HasPrefix(r.URL.Path, "/index/api/whip")
 }
 
 func (s *Server) requireAuth(next http.Handler) http.Handler {

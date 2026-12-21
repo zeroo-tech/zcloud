@@ -51,8 +51,9 @@ config = "./conf/runtime_zms.ini"
 log_file = "./logs/zmedia-fusion.log"
 # 媒体引擎 HTTP 监听（仅回环）与 Go 反代目标
 http_addr = "127.0.0.1:18090"
-# 媒体 API 内部密钥（写入 [api] secret 并作为 WHIP/WHEP 的 token 下发）。
+# 媒体 API 内部密钥（写入引擎 [api] secret，zcloud 调引擎与反代时自动携带）。
 # 留空=媒体 API 只允许本机访问（推荐，反代层负责鉴权）。
+# 注：设备 WHIP 推流凭据由 auth.secret 派生并经 stream.start 下发，与此无关。
 api_secret = ""
 # ★ 媒体面对外公告地址：设备 WHIP 推流、浏览器 WHEP 播放、ICE/TURN 候选都用它。
 #   留空则取 server.public_url 的主机名，再空回退 127.0.0.1。

@@ -77,7 +77,7 @@ func runServe(args []string) error {
 
 	slog.Info("zcloud 启动", "version", version, "config", *cfgPath, "listen", cfg.Server.Listen)
 
-	mc := media.NewClient(cfg.Media.HTTPAddr)
+	mc := media.NewClient(cfg.Media.HTTPAddr, cfg.Media.APISecret)
 	var sup *media.Supervisor
 	if cfg.Media.Enabled {
 		if err := media.WriteRuntimeINI(cfg); err != nil {
@@ -104,7 +104,7 @@ func runServe(args []string) error {
 		MaxViewersPerStream: cfg.Signaling.MaxViewersPerStream,
 		MaxConnections:      cfg.Signaling.MaxConnections,
 		AIDetectEnable:      cfg.Signaling.AIDetectEnable,
-		MediaSecret:         cfg.Media.APISecret,
+		MediaSecret:         auth.DeriveMediaToken([]byte(cfg.Auth.Secret)),
 		PublicURL:           cfg.Server.PublicURL,
 		TurnCredentials: func(ctx context.Context, user string) (raw json.RawMessage, err error) {
 			return mc.TurnCredentials(ctx, user, 0)

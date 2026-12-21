@@ -78,8 +78,9 @@ type Options struct {
 	MaxConnections      int
 	AIDetectEnable      bool
 
-	// MediaSecret 非空时写入 stream.start / viewer.subscribed 的 token 字段，
-	// 供设备/页面以媒体侧鉴权方式访问 WHIP/WHEP。
+	// MediaSecret 是网关→媒体的推流凭据（auth.DeriveMediaToken 派生），
+	// 写入 stream.start 的 token 字段下发给设备；设备 WHIP 推流时以 Bearer 回带。
+	// 不下发给观看端：页面 WHEP 用自己的 zc1 token。
 	MediaSecret string
 	// PublicURL 对外基地址（如 https://cam.example.com）；为空时按握手 Host 推导。
 	PublicURL string

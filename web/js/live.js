@@ -1,5 +1,5 @@
 // live.js：实时预览。流程：
-//   信令 viewer.subscribe → 获得 whepUrl/token → 等待流状态 pushing →
+//   信令 viewer.subscribe → 获得 whepUrl（WHEP 用当前登录的 zc1 token）→ 等待流状态 pushing →
 //   WHEP POST(SDP offer) 建 RTCPeerConnection → <video> 播放；
 //   ai.detect 事件在 canvas 上叠加检测框；周期 getStats 展示码率/帧率/分辨率。
 

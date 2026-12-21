@@ -251,8 +251,9 @@ func TestDeviceViewerOnDemandFlow(t *testing.T) {
 	if whep != "http://cloud.example:8089/index/api/whep?app=live&stream=main" {
 		t.Fatalf("whepUrl = %q", whep)
 	}
-	if mustString(t, sub.Payload, "token") != "media-secret" {
-		t.Fatalf("viewer.subscribed token mismatch")
+	// 网关推流凭据只下发设备，不给观看端（观看端 WHEP 用自己的 zc1 token）。
+	if PayloadString(sub.Payload, "token") != "" {
+		t.Fatalf("viewer.subscribed should not carry media token: %s", sub.Payload)
 	}
 	if mustString(t, sub.Payload, "state") != "starting" {
 		t.Fatalf("viewer.subscribed state = %q, want starting", mustString(t, sub.Payload, "state"))
@@ -265,6 +266,9 @@ func TestDeviceViewerOnDemandFlow(t *testing.T) {
 	whip := mustString(t, start.Payload, "whipUrl")
 	if whip != "http://cloud.example:8089/index/api/whip?app=live&stream=main" {
 		t.Fatalf("whipUrl = %q", whip)
+	}
+	if tok := PayloadString(start.Payload, "token"); tok != "media-secret" {
+		t.Fatalf("stream.start token = %q, want media-secret", tok)
 	}
 	if PayloadBool(start.Payload, "aiDetect", true) {
 		t.Fatalf("aiDetect should be false without AI subscriber")

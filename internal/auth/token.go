@@ -117,3 +117,14 @@ func sign(secret []byte, data string) string {
 	mac.Write([]byte(data))
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }
+
+// DeriveMediaToken 由 auth.secret 派生网关内部推流凭据（形如 "zmg1.<hex>"）。
+//
+// signaling 通过 stream.start.token 下发给设备，设备 WHIP 推流时以
+// Authorization: Bearer 原样回带；HTTP 入口仅对 /index/api/whip* 放行。
+// 不单独配置、不落盘：轮换 auth.secret 即全部失效（设备重连时自动换新）。
+func DeriveMediaToken(secret []byte) string {
+	mac := hmac.New(sha256.New, secret)
+	mac.Write([]byte("zcloud/media-gateway/v1"))
+	return "zmg1." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}

@@ -386,12 +386,11 @@ func (h *Hub) onViewerSubscribe(c *conn, m *Message) {
 		Stream   string `json:"stream"`
 		State    string `json:"state"`
 		WhepURL  string `json:"whepUrl"`
-		Token    string `json:"token,omitempty"`
 		AIDetect bool   `json:"aiDetect"`
 		P2P      bool   `json:"p2p"`
 	}{
 		App: app, Stream: stream, State: st.state.String(), WhepURL: whepURL,
-		Token: h.opts.MediaSecret, AIDetect: sb.ai, P2P: st.dev.p2pCapable,
+		AIDetect: sb.ai, P2P: st.dev.p2pCapable,
 	})
 	slog.Info("观看订阅", "app", app, "stream", stream, "ai", sb.ai,
 		"watchers", h.countWatchersLocked(app, stream), "session", c.sessionID)

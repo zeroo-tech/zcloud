@@ -111,6 +111,7 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
   - `device` token 签发时带 `--sub <deviceId>` 即绑定设备 ID：设备 `hello` 上报不同 `deviceId` 返回 403。
   - `exp=0` 表示永不过期（`--ttl never`，仅用于设备长期 token）。
   - 签发：`zcloud token -c conf/zcloud.toml --role viewer --sub alice --ttl 24h`。
+  - 网关推流凭据：`zcloud` 由 `auth.secret` 经 HMAC 派生（`auth.DeriveMediaToken`，形如 `zmg1.<base64url>`），只随 `stream.start.token` 下发给设备；设备 WHIP 推流时以 `Authorization: Bearer` 回带，HTTP 入口仅对 `/index/api/whip*` 放行。不落盘、不单独配置，轮换 `auth.secret` 即失效。观看端 WHEP 用自己的 `zc1` token，不接收该凭据。
 - 信封：`{"v":1,"type":"...","id":"...","ref":"...","ts":<ms>,"payload":{...}}`；请求-响应用 `ref` 关联原始 `id`。
 - 消息类型与 payload 字段与 `libs/zsignal/include/zsignal/proto.h`、C 版 `signaling_server.c` **逐字段对齐**：
 
@@ -118,10 +119,10 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
 |---|---|---|---|
 | 设备 | `device.hello` / `device.welcome` | c→s / s→c | `deviceId/app/streams[{stream,codecs{video,audio},ai{detect}}]/caps{p2p}` → `sessionId/heartbeatSec/serverTime` |
 | 设备 | `heartbeat` / `heartbeat.ack` | 双向 | 心跳超时 = 3×`heartbeat_sec`，超时断开设备并摘流 |
-| 推流 | `stream.start` / `stream.stop` | s→c | `stream.start`: `stream/reason/whipUrl/token?/aiDetect`；`stream.stop`: `stream/reason:"idle"` |
+| 推流 | `stream.start` / `stream.stop` | s→c | `stream.start`: `stream/reason/whipUrl/token?/aiDetect`（`token` 为网关推流凭据，仅设备可见）；`stream.stop`: `stream/reason:"idle"` |
 | 推流 | `stream.started` / `stream.stopped` | c→s | `stream/ok/error?` |
 | 观看 | `viewer.hello` / `viewer.list`→`stream.list` | c→s / s→c | 流目录：`{streams:[{app,stream,deviceId,state,pushing,p2p,codecs,ai,watchers}]}` |
-| 观看 | `viewer.subscribe`→`viewer.subscribed` | c→s / s→c | 入参 `app/stream/aiDetect`；响应 `app/stream/state/whepUrl/token?/aiDetect/p2p` |
+| 观看 | `viewer.subscribe`→`viewer.subscribed` | c→s / s→c | 入参 `app/stream/aiDetect`；响应 `app/stream/state/whepUrl/aiDetect/p2p` |
 | 观看 | `viewer.unsubscribe` / `stream.state` | c→s / s→c | 退订（WS 断开等价退订）；`stream.state{app,stream,state,error?}` |
 | AI | `ai.subscribe`(v) / `ai.unsubscribe` / `ai.detect` | 双向 | 有 AI 订阅者才向设备下发 `ai.subscribe enabled=true`；`ai.detect` 仅转发给 ai=true 的订阅者并补 `app/stream/transport:"signaling"` |
 | P2P | `p2p.request/offer/answer/candidate/stop/closed` | 双向 | 按 `from/to`（sessionId）转发，不做媒体中继 |
@@ -153,7 +154,7 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
 | `POST /api/control` | `{app,stream,channel,payload}`，与 WS `control.request` 走同一 Hub 路由，同步等待设备应答（超时 504） |
 | `GET /api/turn?user=` | TURN 临时凭证（转调媒体引擎 `/index/api/turn/credentials`） |
 | `GET /index/api/signaling/stats\|streams` | 兼容旧路径，返回 Go Hub 统计/流表 |
-| `/index/api/*`（其余） | 反代到 `127.0.0.1:18090`（WHIP/WHEP/storage/media/system/turn 等）；`/index/api/whip*`、`/index/api/whep*` 额外接受媒体内部密钥作为 token（供 `stream.start`/`viewer.subscribed` 下发给设备/页面的 `token` 字段使用） |
+| `/index/api/*`（其余） | 反代到 `127.0.0.1:18090`（WHIP/WHEP/storage/media/system/turn 等）；`/index/api/whip*` 额外接受网关推流凭据（`stream.start.token`）作为 token |
 | `/zcs_server/hls/<object>/<file>` | 反代到媒体引擎的 fMP4 录像 HLS 文件服务（鉴权同上） |
 
 ## 4. media-fusion 集成（替代 coturn）
@@ -165,7 +166,7 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
   - `[webrtc] enable = 1` + `advertise_host = <公网 IP>`
   - `[turn] enable = 1` + `external_ip` + `relay_port_min/max` + `secret=<自动随机>`（临时凭证签发/校验同进程内闭环）
   - `[storage] dir=<record.dir> capacity_gb=30 retention_days=3 default_format=fmp4 source=inproc`、`[db] auto_resume=1`
-  - `[server] bind=127.0.0.1`（只允许 Go 反代访问）、`[ports] http=<http_addr 端口> rtsp=0 rtmp=0`
+  - `[server] bind=127.0.0.1`（只允许 Go 反代访问）、`[ports] http=<http_addr 端口> rtsp=0 rtmp=0`；`[api] secret` 取自 `media.api_secret`，留空即仅回环可访问（zcloud 调引擎、反代时自动带上该 secret）
 - 云端录制自动启停（`internal/media/recorder.go`，实现 `signaling.RecorderHook`）：
   - 设备流进入 `pushing` → `GET /index/api/storage/record/start?channel=<stream>&format=3`
   - 流停止/离线 → `GET /index/api/storage/record/stop?channel=<stream>`

@@ -74,3 +74,18 @@ func TestIssueRejectsBadRole(t *testing.T) {
 		t.Fatalf("empty secret should fail")
 	}
 }
+
+func TestDeriveMediaToken(t *testing.T) {
+	a := DeriveMediaToken([]byte("secret-a"))
+	b := DeriveMediaToken([]byte("secret-a"))
+	c := DeriveMediaToken([]byte("secret-b"))
+	if !strings.HasPrefix(a, "zmg1.") {
+		t.Fatalf("media token prefix: %q", a)
+	}
+	if a != b {
+		t.Fatalf("derive must be deterministic")
+	}
+	if a == c {
+		t.Fatalf("different auth.secret must yield different media token")
+	}
+}

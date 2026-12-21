@@ -17,18 +17,21 @@ import (
 
 // Client 访问媒体引擎本地 HTTP API（仅回环）。
 type Client struct {
-	base string
-	hc   *http.Client
+	base   string
+	secret string // 媒体引擎 [api] secret；为空时引擎只接受回环请求
+	hc     *http.Client
 }
 
 // NewClient 以 addr（如 127.0.0.1:18090）构造本地客户端。
-func NewClient(addr string) *Client {
+// secret 对应 zcloud.toml 的 media.api_secret（为空表示引擎未开 secret）。
+func NewClient(addr, secret string) *Client {
 	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
 		addr = "http://" + addr
 	}
 	return &Client{
-		base: strings.TrimRight(addr, "/"),
-		hc:   &http.Client{Timeout: 8 * time.Second},
+		base:   strings.TrimRight(addr, "/"),
+		secret: secret,
+		hc:     &http.Client{Timeout: 8 * time.Second},
 	}
 }
 
@@ -40,6 +43,14 @@ type apiResp struct {
 
 func (c *Client) getRaw(ctx context.Context, path string, q url.Values) ([]byte, error) {
 	u := c.base + path
+	if c.secret != "" {
+		nq := make(url.Values, len(q)+1)
+		for k, v := range q {
+			nq[k] = v
+		}
+		nq.Set("secret", c.secret)
+		q = nq
+	}
 	if len(q) > 0 {
 		u += "?" + q.Encode()
 	}
