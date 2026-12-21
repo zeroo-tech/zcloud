@@ -7,7 +7,7 @@ zeroo 云端一体服务：**Go 信令（zsignal v1）** + **内嵌媒体引擎�
 ## 快速开始
 
 ```bash
-# 1) 构建发布目录 dist/zcloud-<ver>/（自动从 ../zeroo-media-fusion 收集媒体产物）
+# 1) 构建发布目录 dist/zcloud-<ver>/（自动从 ../zmedia-fusion 收集媒体产物）
 make build
 
 # 2) 本地试跑
