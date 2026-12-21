@@ -1,0 +1,19 @@
+[Unit]
+Description=zcloud (zeroo cloud server: Go signaling + embedded media engine)
+Documentation=https://github.com/zeroo-tech/zcloud
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/zcloud
+ExecStart=/opt/zcloud/bin/zcloud serve -c /opt/zcloud/conf/zcloud.toml
+Restart=always
+RestartSec=2
+LimitNOFILE=65536
+# 媒体引擎 zmedia-fusion 由 zcloud 作为子进程拉起/守护，随主进程一起退出。
+KillMode=control-group
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

@@ -32,3 +32,11 @@ go.work.sum
 # Editor/IDE
 # .idea/
 # .vscode/
+
+# zcloud 产物与本地运行时文件
+dist/
+*.tar.gz
+/conf/zcloud.toml
+/conf/runtime_zms.ini
+/data/
+/logs/

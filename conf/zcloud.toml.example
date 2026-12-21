@@ -1,0 +1,89 @@
+# ═══════════════════════════════════════════════════════════════════════════
+# zcloud 配置模板
+#   - 复制为 conf/zcloud.toml 后按实际环境修改（真实配置不入库）。
+#   - 未知键启动时报错；缺省键使用程序内默认值（与模板注释一致）。
+#   - 媒体引擎（zmedia-fusion）的 runtime_zms.ini 由本文件自动生成，不要手改。
+# 字段完整说明见 internal/config/config.go。
+# ═══════════════════════════════════════════════════════════════════════════
+
+[server]
+# 对外唯一 TCP 端口：页面 + 信令 WS + REST API + 媒体 API 反代
+listen = ":8089"
+# 对外访问基地址（拼 WHIP/WHEP URL 用），例如：
+#   单机直连:  "http://1.2.3.4:8089"
+#   域名 HTTPS: "https://cam.example.com"
+# 留空则按设备/页面握手时的 Host 推导（仅适合单机直连）。
+public_url = ""
+# 直接由 zcloud 提供 HTTPS 时填证书与私钥（PEM）；用前置 nginx 反代时留空。
+tls_cert = ""
+tls_key = ""
+web_dir = "./web"
+
+[log]
+# 留空输出到 stderr（systemd journal）；文件路径相对部署根。
+file = "./logs/zcloud.log"
+level = "info"            # debug | info | warn | error
+
+[auth]
+# ★ HMAC-SHA256 签名密钥，必填且 >= 16 字节；生成：openssl rand -hex 24
+# 签发 token：zcloud token -c conf/zcloud.toml --role viewer --sub alice --ttl 24h
+#             zcloud token -c conf/zcloud.toml --role device --sub door-1 --ttl never
+secret = "CHANGE_ME_至少16字节的随机字符串"
+# CLI 签发 token 的默认有效期
+token_ttl = "24h"
+
+[signaling]
+path = "/ws"
+heartbeat_sec = 15          # 设备心跳超时 = 3 × heartbeat_sec
+idle_stop_timeout_sec = 15  # 观看者全部离开后，多久下发 stream.stop
+start_timeout_sec = 20      # stream.start 后等待 stream.started 的超时
+max_viewers_per_stream = 8
+max_connections = 256
+control_timeout_sec = 30    # control.request 等待设备应答超时
+ai_detect_enable = true     # 是否允许检测框（ai.detect）经信令转发
+
+[media]
+# true = 由 zcloud 拉起并守护 zmedia-fusion 子进程；false = 连接外部已运行的引擎
+enabled = true
+bin = "./media/bin/zmedia-fusion"
+# 生成的运行时 ini 路径（启动时覆盖写入）
+config = "./conf/runtime_zms.ini"
+log_file = "./logs/zmedia-fusion.log"
+# 媒体引擎 HTTP 监听（仅回环）与 Go 反代目标
+http_addr = "127.0.0.1:18090"
+# 媒体 API 内部密钥（写入 [api] secret 并作为 WHIP/WHEP 的 token 下发）。
+# 留空=媒体 API 只允许本机访问（推荐，反代层负责鉴权）。
+api_secret = ""
+# ★ 媒体面对外公告地址：设备 WHIP 推流、浏览器 WHEP 播放、ICE/TURN 候选都用它。
+#   留空则取 server.public_url 的主机名，再空回退 127.0.0.1。
+public_ip = ""
+rtsp_port = 0               # 0 = 关闭（云端只用 HTTP/WebRTC）
+rtmp_port = 0
+poller_threads = 4
+log_level = "info"
+
+[media.webrtc]
+enable = true
+port_min = 50000            # ICE 媒体端口段（UDP，需在安全组/防火墙放通）
+port_max = 50999
+max_sessions = 16
+
+[media.turn]
+enable = true               # 内嵌 TURN（替代 coturn）；关掉则只保留 WebRTC/STUN
+port = 3478                 # UDP 监听端口
+relay_port_min = 51000      # TURN relay 端口段（UDP，需放通）
+relay_port_max = 51200
+realm = "zeroo"
+# 临时凭证的 HMAC 密钥；留空=每次生成随机值写入 runtime_zms.ini
+secret = ""
+max_allocations = 64
+allocation_lifetime_sec = 600
+
+[record]
+# true = 设备流推流上线自动启动 fMP4 录制，停推/离线自动停止
+auto = true
+dir = "./data/record"
+capacity_gb = 30            # 录像总容量上限（0=不限容量，仅按保留期回收）
+retention_days = 3          # 保留最近 N 天（0=不按时间回收）
+slot_max_second = 180       # 单个 fMP4 分片目录最大时长（秒）
+default_format = "fmp4"     # fmp4（网页 HLS 回放）| mp4 | ps
