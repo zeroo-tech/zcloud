@@ -307,7 +307,12 @@ func (h *Hub) HandleWS(w http.ResponseWriter, r *http.Request, claims *auth.Clai
 		WriteBufferSize: 4096,
 		// 页面跨域由 token + 配置的 Origin 白名单共同控制（安全文档 M2）。
 		CheckOrigin: func(r *http.Request) bool {
-			return h.originAllowed(r.Header.Get("Origin"))
+			ok := h.originAllowed(r.Header.Get("Origin"))
+			if !ok {
+				slog.Warn("WS Origin 被拒", "origin", r.Header.Get("Origin"),
+					"remote", r.RemoteAddr)
+			}
+			return ok
 		},
 	}
 	ws, err := up.Upgrade(w, r, nil)

@@ -154,6 +154,7 @@ func (s *Server) requireAuth(next http.Handler) http.Handler {
 		} else {
 			c, err := auth.Verify(s.secret, token, time.Now())
 			if err != nil {
+				slog.Warn("鉴权拒绝", "path", r.URL.Path, "remote", r.RemoteAddr, "err", err)
 				writeJSON(w, http.StatusUnauthorized, map[string]any{
 					"code": http.StatusUnauthorized, "message": "unauthorized: " + err.Error(),
 				})
@@ -170,6 +171,7 @@ func (s *Server) handleWS(w http.ResponseWriter, r *http.Request) {
 	token := tokenFromRequest(r)
 	claims, err := auth.Verify(s.secret, token, time.Now())
 	if err != nil {
+		slog.Warn("WS 握手鉴权拒绝", "remote", r.RemoteAddr, "err", err)
 		writeJSON(w, http.StatusUnauthorized, map[string]any{
 			"code": http.StatusUnauthorized, "message": "unauthorized: " + err.Error(),
 		})
