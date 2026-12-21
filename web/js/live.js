@@ -49,6 +49,9 @@ export class LivePlayer {
     this.whepRetryTimer = null;
     this.statsTimer = null;
     this.prevStats = null;
+    this.lastFrames = -1;
+    this.stallCount = 0;
+    this.stallLimit = 8;
     this.det = null; // {w, h, objs, ts}
     this.active = false;
     this.rafId = 0;
@@ -166,6 +169,7 @@ export class LivePlayer {
       this.statsTimer = null;
     }
     this.prevStats = null;
+    this.lastFrames = -1;
     if (this.whepResource) {
       const url = this.whepResource;
       this.whepResource = null;
@@ -362,6 +366,28 @@ export class LivePlayer {
       pair && typeof pair.currentRoundTripTime === 'number'
         ? Math.round(pair.currentRoundTripTime * 1000)
         : null;
+
+    // 卡顿看门狗：连接仍在但解码帧数长时间不增长（对端停发/网络黑洞），
+    // 主动重新订阅并重建 WHEP，避免页面一直停在静止画面。连续卡顿则拉长间隔。
+    if (inb) {
+      const frames = inb.framesDecoded != null ? inb.framesDecoded : inb.framesReceived || 0;
+      if (frames === this.lastFrames) {
+        this.stallCount += 1;
+      } else {
+        this.stallCount = 0;
+        this.stallLimit = 8;
+      }
+      this.lastFrames = frames;
+      if (this.stallCount >= this.stallLimit && this.active && this.sub) {
+        const { app, stream } = this.sub;
+        this.stallCount = 0;
+        this.stallLimit = Math.min(30, this.stallLimit * 2);
+        this._setMsg('画面卡顿，正在重新连接…');
+        this._setMediaState('connecting');
+        this.start(app, stream);
+      }
+    }
+
     this.onStats({
       kbps,
       fps: inb && inb.framesPerSecond != null ? Math.round(inb.framesPerSecond) : 0,
