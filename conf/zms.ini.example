@@ -49,6 +49,8 @@ root = /opt/zcloud/data/record
 
 [webrtc]
 enable = 1
+# WebRTC UDP 监听地址：HTTP 只绑 127.0.0.1 时这里必须 0.0.0.0，远端 ICE 才连得上
+bind = 0.0.0.0
 port_min = 50000
 port_max = 50999
 max_sessions = 16

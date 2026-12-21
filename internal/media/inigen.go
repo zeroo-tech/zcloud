@@ -61,6 +61,8 @@ root = {{.RecordDir}}
 
 [webrtc]
 enable = {{.WebRTCEnable}}
+# WebRTC UDP 必须对外收流（HTTP 只绑回环），否则远端 ICE 打不通（媒体无流）。
+bind = 0.0.0.0
 port_min = {{.WebRTCPortMin}}
 port_max = {{.WebRTCPortMax}}
 max_sessions = {{.WebRTCMaxSessions}}

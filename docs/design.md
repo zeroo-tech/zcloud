@@ -163,7 +163,7 @@ payload = {"role":"viewer|device|admin","sub":"可选主体","iat":...,"exp":...
 - 生成的 `runtime_zms.ini` 关键点（完整示例见 `conf/zms.ini.example`）：
   - `[mode] mode = media-storage-all`
   - `[signaling] enable = 0`（信令只走 Go）
-  - `[webrtc] enable = 1` + `advertise_host = <公网 IP>`
+  - `[webrtc] enable = 1` + `bind = 0.0.0.0`（HTTP 只绑回环，但 WebRTC UDP 必须对外收流，引擎需含 `[webrtc] bind` 支持）+ `advertise_host = <公网 IP>`
   - `[turn] enable = 1` + `external_ip` + `relay_port_min/max` + `secret=<自动随机>`（临时凭证签发/校验同进程内闭环）
   - `[storage] dir=<record.dir> capacity_gb=30 retention_days=3 default_format=fmp4 source=inproc`、`[db] auto_resume=1`
   - `[server] bind=127.0.0.1`（只允许 Go 反代访问）、`[ports] http=<http_addr 端口> rtsp=0 rtmp=0`；`[api] secret` 取自 `media.api_secret`，留空即仅回环可访问（zcloud 调引擎、反代时自动带上该 secret）
