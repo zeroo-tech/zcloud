@@ -1,14 +1,14 @@
 // live.js：实时预览。流程：
 //   信令 viewer.subscribe → 获得 whepUrl（WHEP 用当前登录的 zc1 token）→ 等待流状态 pushing →
 //   WHEP POST(SDP offer) 建 RTCPeerConnection → <video> 播放；
-//   ai.detect 事件在 canvas 上叠加检测框；周期 getStats 展示码率/帧率/分辨率。
+//   ai.detect 事件在 canvas 上叠加检测框；周期 getStats 通过 onStats 回调上报码率/帧率/RTT。
 
 import { getToken } from './api.js';
 
 const WHEP_RETRY_MAX = 5;
 const AI_EXPIRE_MS = 1500;
 
-// PTZ 之外，检测类别编号到显示颜色的映射（与设备端 YOLO 类别对应，未知类别用默认色）。
+// 检测类别编号到显示颜色的映射（与设备端 YOLO 类别对应，未知类别用默认色）。
 const CLS_COLORS = ['#2ecc71', '#3d8bfd', '#f1c40f', '#e74c3c', '#9b59b6', '#1abc9c'];
 
 function authHeaders(extra) {
@@ -19,16 +19,29 @@ function authHeaders(extra) {
 }
 
 export class LivePlayer {
-  constructor({ video, canvas, emptyEl, msgEl, statsEl, aiToggle, ws }) {
+  /**
+   * @param {object} o
+   * @param {HTMLVideoElement} o.video
+   * @param {HTMLCanvasElement} o.canvas
+   * @param {HTMLElement} o.msgEl      画面中央的状态/错误提示
+   * @param {HTMLButtonElement} o.aiBtn AI 框开关按钮
+   * @param {HTMLElement} o.aiDot      AI 框开关上的状态圆点
+   * @param {SignalClient} o.ws
+   * @param {(s: object) => void} [o.onStats] 每秒统计：{kbps,fps,w,h,lost,rttMs}
+   * @param {(st: string) => void} [o.onMediaState] 媒体状态：idle/connecting/playing/error
+   */
+  constructor({ video, canvas, msgEl, aiBtn, aiDot, ws, onStats, onMediaState }) {
     this.video = video;
     this.canvas = canvas;
-    this.emptyEl = emptyEl;
     this.msgEl = msgEl;
-    this.statsEl = statsEl;
-    this.aiToggle = aiToggle;
+    this.aiBtn = aiBtn;
+    this.aiDot = aiDot;
     this.ws = ws;
+    this.onStats = onStats || (() => {});
+    this.onMediaState = onMediaState || (() => {});
 
-    this.sub = null; // {app, stream, whepUrl, token, state}
+    this.aiOn = true;
+    this.sub = null; // {app, stream, whepUrl, state}
     this.pc = null;
     this.whepResource = null;
     this.whepStarting = false;
@@ -39,6 +52,7 @@ export class LivePlayer {
     this.det = null; // {w, h, objs, ts}
     this.active = false;
     this.rafId = 0;
+    this.mediaState = 'idle';
 
     ws.addEventListener('message', (ev) => this._onSignal(ev.detail));
     ws.addEventListener('state', (ev) => {
@@ -48,28 +62,52 @@ export class LivePlayer {
         this.start(app, stream);
       }
     });
-    aiToggle.addEventListener('change', () => this._onAiToggle());
+    this._syncAiBtn();
+    this.aiBtn.addEventListener('click', () => this.toggleAi());
   }
 
-  aiEnabled() {
-    return !!this.aiToggle.checked;
+  toggleAi() {
+    this.aiOn = !this.aiOn;
+    this._syncAiBtn();
+    this.det = null;
+    if (!this.sub) return;
+    try {
+      this.ws.send('ai.subscribe', {
+        app: this.sub.app,
+        stream: this.sub.stream,
+        enabled: this.aiOn,
+      });
+    } catch {
+      /* 信令断开时忽略 */
+    }
+  }
+
+  _syncAiBtn() {
+    this.aiBtn.classList.toggle('on', this.aiOn);
+    if (this.aiDot) this.aiDot.classList.toggle('on', this.aiOn);
+  }
+
+  _setMediaState(st) {
+    if (this.mediaState === st) return;
+    this.mediaState = st;
+    this.onMediaState(st);
   }
 
   /** 开始预览指定流。 */
   async start(app, stream) {
     this.stop(true);
-    this.emptyEl.classList.add('hidden');
-    this._setMsg('订阅中…');
-    const token = getToken();
+    this._setMsg('连接中…');
+    this._setMediaState('connecting');
     let resp;
     try {
       resp = await this.ws.request(
         'viewer.subscribe',
-        { app, stream, aiDetect: this.aiEnabled() },
+        { app, stream, aiDetect: this.aiOn },
         8000
       );
     } catch (e) {
       this._setMsg('订阅失败：' + e.message);
+      this._setMediaState('error');
       return;
     }
     const p = resp.payload || {};
@@ -77,20 +115,20 @@ export class LivePlayer {
       app,
       stream,
       whepUrl: p.whepUrl || '',
-      token: p.token || token,
       state: p.state || 'idle',
     };
     this.active = true;
     this.whepRetries = 0;
     if (!this.sub.whepUrl) {
       this._setMsg('信令未返回 whepUrl（检查 server.public_url 配置）');
+      this._setMediaState('error');
       return;
     }
     if (this.sub.state === 'pushing') {
       this._setMsg('');
       this._startWhep();
     } else {
-      this._setMsg(`等待设备推流（${this.sub.state}）…`);
+      this._setMsg('等待设备推流…');
     }
   }
 
@@ -117,9 +155,9 @@ export class LivePlayer {
     this.sub = null;
     this.active = false;
     this.video.srcObject = null;
-    this.statsEl.textContent = '';
-    this.emptyEl.classList.remove('hidden');
     this._setMsg('');
+    this._setMediaState('idle');
+    this.onStats({ kbps: 0, fps: 0, w: 0, h: 0, lost: 0, rttMs: null });
   }
 
   _abortWhep() {
@@ -157,15 +195,22 @@ export class LivePlayer {
         const stream = ev.streams && ev.streams[0];
         this.video.srcObject = stream || new MediaStream([ev.track]);
         this.video.play().catch(() => {});
-        this.emptyEl.classList.add('hidden');
+        this._setMsg('');
+        this._setMediaState('playing');
       };
       pc.onconnectionstatechange = () => {
         if (!this.pc) return;
         const st = pc.connectionState;
         if (st === 'failed') {
-          this._setMsg('WebRTC 连接失败，重试中…');
+          this._setMsg('连接中断，重试中…');
+          this._setMediaState('connecting');
           this._abortWhep();
           this._scheduleWhepRetry();
+        } else if (st === 'disconnected') {
+          this._setMsg('网络波动，重连中…');
+        } else if (st === 'connected') {
+          this._setMsg('');
+          this._setMediaState('playing');
         }
       };
 
@@ -204,13 +249,16 @@ export class LivePlayer {
       if (this.sub && this.sub.state === 'pushing') {
         this.whepRetries += 1;
         if (this.whepRetries <= WHEP_RETRY_MAX) {
-          this._setMsg(`WHEP 建立失败，重试 ${this.whepRetries}/${WHEP_RETRY_MAX}：${e.message}`);
+          this._setMsg(`画面加载中，重试 ${this.whepRetries}/${WHEP_RETRY_MAX}…`);
+          this._setMediaState('connecting');
           this._scheduleWhepRetry();
         } else {
-          this._setMsg('WHEP 建立失败：' + e.message);
+          this._setMsg('画面加载失败：' + e.message);
+          this._setMediaState('error');
         }
       } else {
-        this._setMsg('WHEP 建立失败：' + e.message);
+        this._setMsg('画面加载失败：' + e.message);
+        this._setMediaState('error');
       }
     } finally {
       this.whepStarting = false;
@@ -263,26 +311,13 @@ export class LivePlayer {
       } else if (p.state === 'stopped' || p.state === 'idle' || p.state === 'stopping') {
         this._abortWhep();
         this._setMsg(p.error ? `流已停止（${p.error}）` : '流已停止');
+        this._setMediaState('idle');
       }
       return;
     }
     if (msg.type === 'ai.detect' && this.sub && p.app === this.sub.app && p.stream === this.sub.stream) {
-      if (!this.aiEnabled()) return;
+      if (!this.aiOn) return;
       this.det = { w: p.w || 0, h: p.h || 0, objs: p.objs || [], ts: performance.now() };
-    }
-  }
-
-  _onAiToggle() {
-    this.det = null;
-    if (!this.sub) return;
-    try {
-      this.ws.send('ai.subscribe', {
-        app: this.sub.app,
-        stream: this.sub.stream,
-        enabled: this.aiEnabled(),
-      });
-    } catch {
-      /* ignore */
     }
   }
 
@@ -302,23 +337,39 @@ export class LivePlayer {
       return;
     }
     let inb = null;
+    let pair = null;
+    let selectedPairId = null;
     stats.forEach((r) => {
       if (r.type === 'inbound-rtp' && r.kind === 'video') inb = r;
+      if (r.type === 'transport' && r.selectedCandidatePairId) selectedPairId = r.selectedCandidatePairId;
     });
-    if (!inb) return;
+    stats.forEach((r) => {
+      if (r.type !== 'candidate-pair') return;
+      if (selectedPairId && r.id === selectedPairId) pair = r;
+      else if (!pair && r.nominated && r.state === 'succeeded') pair = r;
+    });
     const now = performance.now();
-    const bytes = inb.bytesReceived || 0;
     let kbps = 0;
-    if (this.prevStats) {
-      const dt = (now - this.prevStats.t) / 1000;
-      if (dt > 0) kbps = Math.max(0, Math.round(((bytes - this.prevStats.bytes) * 8) / dt / 1000));
+    if (inb) {
+      const bytes = inb.bytesReceived || 0;
+      if (this.prevStats) {
+        const dt = (now - this.prevStats.t) / 1000;
+        if (dt > 0) kbps = Math.max(0, Math.round(((bytes - this.prevStats.bytes) * 8) / dt / 1000));
+      }
+      this.prevStats = { t: now, bytes };
     }
-    this.prevStats = { t: now, bytes };
-    const fps = inb.framesPerSecond != null ? Math.round(inb.framesPerSecond) : 0;
-    const w = this.video.videoWidth;
-    const h = this.video.videoHeight;
-    const lost = inb.packetsLost || 0;
-    this.statsEl.textContent = `${w}x${h} · ${fps}fps · ${kbps} kbps · 丢包 ${lost}`;
+    const rttMs =
+      pair && typeof pair.currentRoundTripTime === 'number'
+        ? Math.round(pair.currentRoundTripTime * 1000)
+        : null;
+    this.onStats({
+      kbps,
+      fps: inb && inb.framesPerSecond != null ? Math.round(inb.framesPerSecond) : 0,
+      w: this.video.videoWidth || 0,
+      h: this.video.videoHeight || 0,
+      lost: (inb && inb.packetsLost) || 0,
+      rttMs,
+    });
   }
 
   // ── 检测框绘制 ──
@@ -355,7 +406,7 @@ export class LivePlayer {
     const ctx = this.canvas.getContext('2d');
     ctx.clearRect(0, 0, pw, ph);
     const det = this.det;
-    if (!det || performance.now() - det.ts > AI_EXPIRE_MS || !det.objs.length) return;
+    if (!this.aiOn || !det || performance.now() - det.ts > AI_EXPIRE_MS || !det.objs.length) return;
     const vw = this.video.videoWidth || det.w;
     const vh = this.video.videoHeight || det.h;
     if (!vw || !vh) return;
@@ -387,6 +438,8 @@ export class LivePlayer {
   }
 
   _setMsg(text) {
+    if (!this.msgEl) return;
     this.msgEl.textContent = text || '';
+    this.msgEl.classList.toggle('hidden', !text);
   }
 }

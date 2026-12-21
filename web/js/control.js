@@ -1,69 +1,40 @@
-// control.js：设备控制面板。所有操作统一走信令 control.request(channel, payload)，
-// 按控制通道分发：ptz（云台/变倍/聚焦/预置位）、talk（对讲，预留）、ai（规则开关）。
-// 设备端未实现某通道时回 control.response {ok:false, error:"unsupported"}，页面提示即可。
+// control.js：设备控制统一入口。所有操作走信令 control.request(channel, payload)，
+// 按控制通道分发：ptz（云台/变倍/预置位）、talk（对讲）、ai（规则开关）。
+// 设备端未实现某通道时回 control.response {ok:false, error:"unsupported"}。
+// 每次控制请求与回执都写入“控制回执日志”，便于排查。
 
-function nowStr() {
-  const d = new Date();
-  const p = (n) => String(n).padStart(2, '0');
-  return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
-}
+import { fmtClock } from './ui.js';
 
-export class ControlPanel {
+export class ControlClient {
+  /**
+   * @param {object} o
+   * @param {SignalClient} o.ws
+   * @param {() => ({app: string, stream: string} | null)} o.getStream
+   * @param {HTMLElement} [o.logEl] 回执日志容器
+   */
   constructor({ ws, getStream, logEl }) {
     this.ws = ws;
-    this.getStream = getStream; // () => {app, stream} | null
-    this.logEl = logEl;
+    this.getStream = getStream;
+    this.logEl = logEl || null;
     this.lines = [];
-    this.host = document.querySelector('#panel-control');
-    this._bind();
   }
 
-  _bind() {
-    if (!this.host) return;
-    this.host.querySelectorAll('[data-ptz]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const key = btn.dataset.ptz; // up / down / zoom-in / focus-near ...
-        let payload;
-        if (key === 'zoom-in' || key === 'zoom-out') {
-          payload = { action: 'zoom', dir: key === 'zoom-in' ? 'in' : 'out' };
-        } else if (key === 'focus-near' || key === 'focus-far') {
-          payload = { action: 'focus', dir: key === 'focus-near' ? 'near' : 'far' };
-        } else {
-          payload = { action: 'move', dir: key };
-        }
-        this._send('ptz', payload);
-      });
-    });
-    const callBtn = document.getElementById('ptzPresetCall');
-    const setBtn = document.getElementById('ptzPresetSet');
-    const presetSel = document.getElementById('ptzPreset');
-    const presetPayload = (op) => ({ action: 'preset', op, id: Number(presetSel.value) || 1 });
-    if (callBtn) callBtn.addEventListener('click', () => this._send('ptz', presetPayload('call')));
-    if (setBtn) setBtn.addEventListener('click', () => this._send('ptz', presetPayload('set')));
-
-    this.host.querySelectorAll('[data-ai-rule]').forEach((el) => {
-      el.addEventListener('change', () => {
-        this._send('ai', { action: 'set', rule: el.dataset.aiRule, enabled: el.checked });
-      });
-    });
-
-    // 对讲：需要 HTTPS（getUserMedia）与设备端实现，本期仅预留。
-    const talkHint = document.getElementById('talkHint');
-    if (talkHint) {
-      talkHint.textContent =
-        location.protocol === 'https:'
-          ? '设备端对讲实现后启用（当前为预留槽位）。'
-          : '对讲需要 HTTPS 页面（当前为 HTTP）+ 设备端实现，本期仅预留。';
-    }
+  clearLog() {
+    this.lines = [];
+    this._renderLog();
   }
 
-  async _send(channel, payload) {
+  /**
+   * 发送控制请求。
+   * @returns {Promise<{ok: boolean, error?: string, payload?: object}>}
+   */
+  async send(channel, payload) {
     const cur = this.getStream();
     if (!cur) {
-      this._log(`[${nowStr()}] ${channel} ${JSON.stringify(payload)} → 未选择设备流`);
-      return;
+      const msg = '未选择设备';
+      this._log(channel, payload, msg, false);
+      return { ok: false, error: 'no-stream' };
     }
-    this._log(`[${nowStr()}] ${channel} ${JSON.stringify(payload)} …`);
     try {
       // 云端控制超时 30s，这里多留 2s；设备端通常立即应答。
       const resp = await this.ws.request(
@@ -74,19 +45,50 @@ export class ControlPanel {
       const p = resp.payload || {};
       if (p.ok === false || p.error) {
         const msg = p.error === 'unsupported' ? '设备不支持该控制' : p.error || '失败';
-        this._log(`[${nowStr()}] ${channel} ← ${msg}`);
-      } else {
-        this._log(`[${nowStr()}] ${channel} ← ok ${JSON.stringify(p)}`);
+        this._log(channel, payload, msg, false);
+        return { ok: false, error: p.error || 'failed', payload: p };
       }
+      this._log(channel, payload, 'ok', true);
+      return { ok: true, payload: p };
     } catch (e) {
       const msg = e.code === 504 ? '控制超时（设备未应答）' : e.message || String(e);
-      this._log(`[${nowStr()}] ${channel} ← 错误：${msg}`);
+      this._log(channel, payload, msg, false);
+      return { ok: false, error: msg };
     }
   }
 
-  _log(line) {
-    this.lines.push(line);
-    if (this.lines.length > 50) this.lines.shift();
-    if (this.logEl) this.logEl.textContent = this.lines.join('\n');
+  _log(channel, payload, result, ok) {
+    this._logRaw(
+      `[${fmtClock(Date.now())}] ${channel} ${JSON.stringify(payload)} ← ${result}`,
+      ok ? 'ok' : 'err'
+    );
   }
+
+  _logRaw(line, cls = '') {
+    // 覆盖掉上一条“…”占位行，最终只保留请求 + 回执成对展示更清爽：
+    // 这里采用“先记请求行、再记回执行”的简单做法，行数上限 80。
+    this.lines.push({ text: line, cls });
+    if (this.lines.length > 80) this.lines.shift();
+    this._renderLog();
+  }
+
+  _renderLog() {
+    const el = this.logEl;
+    if (!el) return;
+    if (!this.lines.length) {
+      el.innerHTML = '<div class="receipt-empty">等待控制指令…</div>';
+      return;
+    }
+    el.innerHTML = this.lines
+      .map((l) => `<div${l.cls === 'err' ? ' style="color:#fca5a5"' : l.cls === 'ok' ? ' style="color:#5eead4"' : ''}>${escapeText(l.text)}</div>`)
+      .join('');
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function escapeText(s) {
+  return String(s)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
