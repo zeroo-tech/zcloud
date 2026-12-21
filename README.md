@@ -2,7 +2,7 @@
 
 zeroo 云端一体服务：**Go 信令（zsignal v1）** + **内嵌媒体引擎（zeroo-media-fusion，替代 coturn）** + **Web 页面（预览 / 回放 / 控制）**。
 
-完整设计见 [`docs/design.md`](docs/design.md)。
+完整设计见 zdesign 文档仓库：[`zcloud/01-平台设计.md`](../zdesign/zcloud/01-平台设计.md)（信令协议、ABI、安全基线等同仓 `contracts/`、`security/`）。
 
 ## 快速开始
 
