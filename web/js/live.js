@@ -54,6 +54,7 @@ export class LivePlayer {
     this.p2pFailed = false;
     this.p2pTimer = null;
     this.iceServers = [];
+    this.turnCredsPromise = null;
     this.whepResource = null;
     this.whepStarting = false;
     this.whepRetries = 0;
@@ -72,6 +73,8 @@ export class LivePlayer {
     ws.addEventListener('message', this._onMsg);
     ws.addEventListener('state', (ev) => {
       if (ev.detail.state === 'connected') {
+        // 新连接重新取一次 TURN 凭证（旧凭证可能过期/488 失效）。
+        this.turnCredsPromise = null;
         this._fetchTurnCreds();
         if (this.active && this.sub) {
           // 信令重连后服务端已按旧连接清理订阅，这里自动重新订阅并恢复播放。
@@ -221,22 +224,27 @@ export class LivePlayer {
 
   // ── 播放传输选择 ──
 
-  async _fetchTurnCreds() {
+  /** 拉取 TURN 临时凭证并把 relay 候选补进 iceServers；并发调用共享同一请求。 */
+  _fetchTurnCreds() {
+    if (this.turnCredsPromise) return this.turnCredsPromise;
     const host = location.hostname || '127.0.0.1';
     this.iceServers = [{ urls: 'stun:' + host + ':3478' }];
-    try {
-      const r = await this.ws.request('turn.credentials', {}, 4000);
-      const p = r.payload || {};
-      if (p.username && p.password) {
-        this.iceServers.push({
-          urls: 'turn:' + host + ':3478?transport=udp',
-          username: p.username,
-          credential: p.password,
-        });
+    this.turnCredsPromise = (async () => {
+      try {
+        const r = await this.ws.request('turn.credentials', {}, 4000);
+        const p = r.payload || {};
+        if (p.username && p.password) {
+          this.iceServers.push({
+            urls: 'turn:' + host + ':3478?transport=udp',
+            username: p.username,
+            credential: p.password,
+          });
+        }
+      } catch {
+        /* TURN 不可用时仍有 host / STUN 候选（同局域网可直连） */
       }
-    } catch {
-      /* TURN 不可用时仍有 host / STUN 候选（同局域网可直连） */
-    }
+    })();
+    return this.turnCredsPromise;
   }
 
   // ── P2P 直连（设备 offer → 浏览器 answer/candidate；失败回退 WHEP）──
@@ -272,12 +280,18 @@ export class LivePlayer {
     }
   }
 
-  _startP2P() {
+  async _startP2P() {
     if (!this.sub || !this.sub.p2p || this.p2pFailed) return;
     if (this.p2pPc || this.p2pWaitingOffer) return;
     this.p2pWaitingOffer = true;
     this._setMsg('P2P 连接设备中…');
     this._setMediaState('connecting');
+    // 必须先拿到 TURN 凭证：设备 offer 的 relay 候选与浏览器 relay 候选都靠它，
+    // 否则 5G 等跨 NAT 场景没有 relay 候选，只能等超时回退 WHEP。
+    await this._fetchTurnCreds();
+    if (!this.sub || !this.sub.p2p || this.p2pFailed || this.p2pPc || !this.p2pWaitingOffer) {
+      return;
+    }
     try {
       this.ws.send('p2p.request', { app: this.sub.app, stream: this.sub.stream });
     } catch {
