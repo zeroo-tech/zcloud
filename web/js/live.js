@@ -203,8 +203,20 @@ export class LivePlayer {
     this.prevStats = null;
     this.lastFrames = -1;
     if (this.whepResource) {
-      const url = this.whepResource;
+      let url = this.whepResource;
       this.whepResource = null;
+      // 网关按 whep:<app>/<stream> 作用域校验短时票据，资源路径本身不带 app/stream，
+      // DELETE 时补上查询参数，否则 401 且引擎侧会话泄漏。
+      if (this.sub) {
+        try {
+          const u = new URL(url);
+          u.searchParams.set('app', this.sub.app);
+          u.searchParams.set('stream', this.sub.stream);
+          url = u.toString();
+        } catch {
+          /* 非法 URL 保持原样 */
+        }
+      }
       const headers = this.sub && this.sub.ticket
         ? { Authorization: 'Bearer ' + this.sub.ticket }
         : authHeaders();
