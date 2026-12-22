@@ -79,7 +79,7 @@ realm = {{.TurnRealm}}
 secret = {{.TurnSecret}}
 users = {{.TurnUsers}}
 max_allocations = {{.TurnMaxAlloc}}
-max_allocations_per_ip = 8
+max_allocations_per_ip = {{.TurnMaxAllocPerIP}}
 allocation_lifetime = {{.TurnAllocLifetime}}
 nonce_ttl = 600
 peer_deny_private = 0
@@ -123,6 +123,7 @@ type iniData struct {
 	TurnSecret          string
 	TurnUsers           string
 	TurnMaxAlloc        int
+	TurnMaxAllocPerIP   int
 	TurnAllocLifetime   int
 	RecordCapacityGB    uint64
 	RecordRetentionDays int
@@ -189,6 +190,7 @@ func BuildRuntimeINI(cfg *config.Config) ([]byte, error) {
 		TurnSecret:          turnSecret,
 		TurnUsers:           cfg.Media.Turn.Users,
 		TurnMaxAlloc:        cfg.Media.Turn.MaxAllocations,
+		TurnMaxAllocPerIP:   cfg.Media.Turn.MaxAllocationsPerIP,
 		TurnAllocLifetime:   cfg.Media.Turn.AllocationTTLSec,
 		RecordCapacityGB:    cfg.Record.CapacityGB,
 		RecordRetentionDays: cfg.Record.RetentionDays,

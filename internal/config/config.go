@@ -121,9 +121,12 @@ type TurnConfig struct {
 	Secret string `toml:"secret"`
 	// Users 静态 TURN 账号（user:pass 逗号分隔），用于兼容旧板端/客户端写死的
 	// turn_user/turn_pass；临时凭证（turn.credentials）仍走 secret 机制。
-	Users            string `toml:"users"`
-	MaxAllocations   int    `toml:"max_allocations"`
-	AllocationTTLSec int    `toml:"allocation_lifetime_sec"`
+	Users          string `toml:"users"`
+	MaxAllocations int    `toml:"max_allocations"`
+	// MaxAllocationsPerIP 单个源 IP 允许的 TURN 分配数（默认 32）。同一 NAT 下
+	// 设备 + 多个观看者会共用出口 IP，过小会 508 Insufficient Capacity。
+	MaxAllocationsPerIP int `toml:"max_allocations_per_ip"`
+	AllocationTTLSec    int `toml:"allocation_lifetime_sec"`
 }
 
 // RecordConfig 云端录制（存储模块）策略。
@@ -185,13 +188,14 @@ func Default() Config {
 				MaxSessions: 16,
 			},
 			Turn: TurnConfig{
-				Enable:           true,
-				Port:             3478,
-				RelayPortMin:     51000,
-				RelayPortMax:     51200,
-				Realm:            "zeroo",
-				MaxAllocations:   64,
-				AllocationTTLSec: 600,
+				Enable:              true,
+				Port:                3478,
+				RelayPortMin:        51000,
+				RelayPortMax:        51200,
+				Realm:               "zeroo",
+				MaxAllocations:      64,
+				MaxAllocationsPerIP: 32,
+				AllocationTTLSec:    600,
 			},
 		},
 		Record: RecordConfig{
@@ -290,6 +294,9 @@ func (c *Config) Validate() error {
 	}
 	if c.Media.Turn.Enable && c.Media.Turn.RelayPortMin > c.Media.Turn.RelayPortMax {
 		add("media.turn.relay_port_min/relay_port_max 范围非法")
+	}
+	if c.Media.Turn.Enable && c.Media.Turn.MaxAllocationsPerIP <= 0 {
+		add("media.turn.max_allocations_per_ip 必须 > 0")
 	}
 	switch c.Record.DefaultFormat {
 	case "fmp4", "mp4", "ps":

@@ -81,6 +81,8 @@ secret = ""
 # turn_user/turn_pass；页面/设备经信令取凭证仍走 secret 临时凭证
 users = ""
 max_allocations = 64
+# 单个源 IP 的最大 TURN 分配数（同 NAT 下设备+多观看者共用出口 IP）
+max_allocations_per_ip = 32
 allocation_lifetime_sec = 600
 
 [record]
