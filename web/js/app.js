@@ -1,33 +1,143 @@
-// app.js：页面入口（C 端观看页）。
-// 负责：令牌、信令连接、设备/画质选择、实时预览装配、回放抽屉、设置抽屉、
-// 云台/对讲/AI 规则控制、截图/本地录屏/全屏/画中画，以及顶部状态与诊断信息。
+// app.js：页面入口（与 ipc-mini 云端观看页同款布局与交互）。
+// 负责：访问令牌、信令连接（zsignal v1）、实时预览（WHEP + AI 检测框叠加）、
+// 回放（日期下拉 + HLS 连续播放）、对讲通道、全屏/静音/日志面板与状态指标。
 
 import { api, getToken, setToken, clearToken } from './api.js';
 import { SignalClient } from './ws.js';
 import { LivePlayer } from './live.js';
-import { PlaybackPanel } from './playback.js';
+import { PlaybackController } from './playback.js';
 import { ControlClient } from './control.js';
-import { escapeHtml, fmtFull, toast, downloadBlob } from './ui.js';
 
 const $ = (id) => document.getElementById(id);
-const DEVICE_KEY = 'zcloud.device';
-const QUALITY_KEY = 'zcloud.quality';
 
 const state = {
-  streams: [], // [{app, stream, deviceId, state, pushing, online, p2p, codecs, ai, watchers}]
-  deviceId: localStorage.getItem(DEVICE_KEY) || '',
-  quality: localStorage.getItem(QUALITY_KEY) || 'main',
+  streams: [],
+  room: '', // 当前流 "app/stream"；?room= 可指定
   wsState: 'disconnected',
-  liveMediaState: 'idle',
-  liveKey: '', // 当前正在播放的 app/stream
+  mediaState: 'idle', // live.js: idle | connecting | playing | error
+  connectedIntent: false, // 正在观看直播
+  viewMode: 'live', // live | replay
+  talkEnabled: false,
+  audioMuted: false,
   stats: { kbps: 0, fps: 0, w: 0, h: 0, lost: 0, rttMs: null },
-  version: '',
-  offlineSince: 0,
-  muted: true,
-  drawerView: '', // '' | 'playback' | 'settings'
+  objects: 0,
+  firstDetectLogged: false,
 };
 
-// ── 设备与流模型 ──────────────────────────────────────────────────────────
+// ── 日志面板 ──────────────────────────────────────────────────────────────
+
+let logRecords = [];
+
+function formatValue(value) {
+  if (value instanceof Error) return value.message;
+  if (typeof value === 'object') {
+    try { return JSON.stringify(value); } catch (_) { return String(value); }
+  }
+  return String(value);
+}
+
+function log(level, ...values) {
+  const time = new Date().toLocaleTimeString('zh-CN', { hour12: false });
+  const message = values.map(formatValue).join(' ');
+  logRecords.push(`[${time}] [${level.toUpperCase()}] ${message}`);
+  if (logRecords.length > 300) {
+    logRecords = logRecords.slice(-300);
+    $('log').firstElementChild?.remove();
+  }
+  const line = document.createElement('div');
+  line.className = `log-line ${level}`;
+  line.innerHTML =
+    `<span class="log-time">${time}</span>` +
+    `<span class="log-level">${level.toUpperCase()}</span>` +
+    `<span class="log-message"></span>`;
+  line.lastElementChild.textContent = message;
+  $('log').appendChild(line);
+  $('log').scrollTop = $('log').scrollHeight;
+}
+
+// ── 状态指示 ──────────────────────────────────────────────────────────────
+
+function setGlobalState(text, tone = 'idle') {
+  const el = $('globalState');
+  el.dataset.tone = tone;
+  $('globalStateText').textContent = text;
+  el.title = text;
+}
+
+function setStatus(name, text, tone = '') {
+  $(`${name}State`).textContent = text;
+  $(`${name}Dot`).className = `status-mark ${tone}`;
+  $(`${name}Row`).dataset.tone = tone || 'idle';
+  $(`${name}Row`).title = text;
+}
+
+function showEmpty(title) {
+  $('emptyTitle').textContent = title;
+  $('emptyState').classList.remove('hidden');
+}
+
+function hideEmpty() {
+  $('emptyState').classList.add('hidden');
+}
+
+function updatePill() {
+  if (state.viewMode === 'replay') return; // 回放模式由回放回调维护
+  if (state.wsState !== 'connected') {
+    setGlobalState(state.wsState === 'connecting' ? '连接中' : '未连接',
+      state.wsState === 'connecting' ? 'working' : 'idle');
+    return;
+  }
+  if (!state.connectedIntent) {
+    setGlobalState('未连接');
+    return;
+  }
+  if (state.mediaState === 'playing') setGlobalState('在线', 'online');
+  else if (state.mediaState === 'error') setGlobalState('失败', 'error');
+  else setGlobalState('连接中', 'working');
+}
+
+function updateMetrics() {
+  if (state.viewMode === 'replay') return;
+  const st = state.stats;
+  if (state.mediaState === 'playing') {
+    $('metricVideo').textContent = '接收中';
+    const w = st.w || $('v').videoWidth;
+    const h = st.h || $('v').videoHeight;
+    $('metricSize').textContent = w && h ? `${w}×${h}` : '—';
+    $('metricData').textContent = st.kbps ? `${st.kbps} kbps` : '—';
+  } else if (state.mediaState === 'connecting') {
+    $('metricVideo').textContent = '连接中';
+    $('metricData').textContent = '未连接';
+  } else if (state.mediaState === 'error') {
+    $('metricVideo').textContent = '异常';
+    $('metricData').textContent = '未连接';
+  } else {
+    $('metricVideo').textContent = '未接收';
+    $('metricSize').textContent = '—';
+    $('metricData').textContent = '未连接';
+  }
+}
+
+function resetReplayMetrics() {
+  $('metricVideo').textContent = '回放中';
+  $('metricSize').textContent = '—';
+  $('metricObjects').textContent = '0';
+  $('metricData').textContent = '录像';
+}
+
+function clearObjects() {
+  state.objects = 0;
+  $('metricObjects').textContent = '0';
+  const canvas = $('c');
+  const ctx = canvas.getContext('2d');
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+}
+
+// ── 流目录与当前通道 ──────────────────────────────────────────────────────
+
+function streamKeyOf(s) {
+  return `${s.app}/${s.stream}`;
+}
 
 function normalizeStream(s) {
   return {
@@ -35,7 +145,7 @@ function normalizeStream(s) {
     stream: s.stream,
     deviceId: s.deviceId || '',
     state: s.state || 'idle',
-    pushing: !!s.pushing,
+    pushing: !!s.pushing || s.state === 'pushing',
     online: typeof s.online === 'boolean' ? s.online : null,
     p2p: !!s.p2p,
     codecs: s.codecs || {},
@@ -44,276 +154,171 @@ function normalizeStream(s) {
   };
 }
 
-function deviceKeyOf(s) {
-  return s.deviceId || s.app;
-}
-
-function devices() {
-  const map = new Map();
-  for (const s of state.streams) {
-    const key = deviceKeyOf(s);
-    if (!map.has(key)) map.set(key, { key, name: key, streams: [] });
-    map.get(key).streams.push(s);
-  }
-  return [...map.values()];
-}
-
-function currentDevice() {
-  const list = devices();
-  return list.find((d) => d.key === state.deviceId) || list[0] || null;
-}
-
-/** 当前设备在所选画质下实际使用的流（无该画质则回退 main / 第一条）。 */
 function currentStream() {
-  const dev = currentDevice();
-  if (!dev) return null;
+  const list = state.streams;
+  if (!list.length) return null;
+  if (state.room) {
+    const hit = list.find((s) => streamKeyOf(s) === state.room);
+    if (hit) return hit;
+  }
   return (
-    dev.streams.find((s) => s.stream === state.quality) ||
-    dev.streams.find((s) => s.stream === 'main') ||
-    dev.streams[0] ||
-    null
+    list.find((s) => s.pushing) ||
+    list.find((s) => s.stream === 'main') ||
+    list[0]
   );
 }
 
-function isDeviceOnline(dev) {
-  return dev.streams.some((s) => s.online === true || s.pushing || s.state === 'pushing');
-}
-
-function isDeviceOffline(dev) {
-  // 所有流的 online 都明确为 false 且未在推流 → 判定离线。
-  return dev.streams.every((s) => s.online === false && !s.pushing && s.state !== 'pushing');
-}
-
-// ── 顶部：设备选择器 ──────────────────────────────────────────────────────
-
-function renderDeviceMenu() {
-  const menu = $('deviceMenu');
-  const list = devices();
-  if (!list.length) {
-    menu.innerHTML = '<div class="menu-empty">暂无在线设备</div>';
-    return;
-  }
-  const cur = currentDevice();
-  menu.innerHTML = list
-    .map((d) => {
-      const online = isDeviceOnline(d);
-      const active = cur && d.key === cur.key ? ' active' : '';
-      const n = d.streams.length;
-      return (
-        `<button class="menu-item${active}" data-device="${escapeHtml(d.key)}" type="button">` +
-        `<span class="dev-dot ${online ? 'online' : 'offline'}"></span>` +
-        `<span class="menu-item-main">` +
-        `<span class="menu-item-name">${escapeHtml(d.name)}</span>` +
-        `<span class="menu-item-sub">${online ? '在线' : '离线'} · ${n} 路流</span>` +
-        `</span></button>`
-      );
-    })
-    .join('');
-  menu.querySelectorAll('.menu-item').forEach((el) => {
-    el.addEventListener('click', () => {
-      selectDevice(el.dataset.device);
-      $('deviceMenu').classList.add('hidden');
-    });
-  });
-}
-
-function updateDeviceButton() {
-  const dev = currentDevice();
-  const dot = $('deviceDot');
-  const name = $('deviceName');
-  if (!dev) {
-    name.textContent = '暂无设备';
-    dot.className = 'dev-dot offline';
-    return;
-  }
-  name.textContent = dev.name;
-  dot.className = 'dev-dot ' + (isDeviceOnline(dev) ? 'online' : 'offline');
-}
-
-function selectDevice(key) {
-  if (!key || key === state.deviceId) return;
-  state.deviceId = key;
-  localStorage.setItem(DEVICE_KEY, key);
-  playback.close();
-  refreshPlaybackIfOpen();
-  updateDeviceUI();
-  syncLive(true);
-}
-
-function updateQualityButtons() {
+function syncRoomField() {
   const cur = currentStream();
-  const actual = cur ? (cur.stream === 'sub' ? 'sub' : 'main') : state.quality;
-  document.querySelectorAll('.quality-btn').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.quality === actual);
-  });
+  if (cur && !state.room) state.room = streamKeyOf(cur);
+  if (cur && state.room && !state.streams.some((s) => streamKeyOf(s) === state.room)) {
+    state.room = streamKeyOf(cur);
+  }
+  $('room').value = state.room || '';
+  const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+  $('wsUrl').value = `${proto}://${location.host}/ws`;
 }
 
-function updateDeviceUI() {
-  updateDeviceButton();
-  renderDeviceMenu();
-  updateQualityButtons();
-  updateDiag();
-  updateStatus();
-  updateOffline();
-}
-
-// ── 顶部：状态胶囊与诊断 ──────────────────────────────────────────────────
-
-function updateStatus() {
-  const pill = $('statusPillBtn');
-  const text = $('statusPillText');
-  const dev = currentDevice();
-  let label = '未连接';
-  let cls = 'off';
-  if (playback.isActive) {
-    label = '回放中';
-    cls = 'play';
-  } else if (state.wsState !== 'connected') {
-    label = state.wsState === 'connecting' ? '连接中…' : '未连接';
-    cls = state.wsState === 'connecting' ? 'warn' : 'off';
-  } else if (!dev) {
-    label = '暂无设备';
-    cls = 'off';
-  } else if (isDeviceOffline(dev)) {
-    label = '已离线';
-    cls = 'warn';
-  } else if (state.liveMediaState === 'playing') {
-    label = '实时中';
-    cls = '';
-  } else if (state.liveMediaState === 'error') {
-    label = '画面异常';
-    cls = 'warn';
+function applyStreamList(rawList, merge = false) {
+  const list = (rawList || []).map(normalizeStream);
+  if (!merge) {
+    state.streams = list;
   } else {
-    label = '连接中…';
-    cls = 'warn';
+    const byKey = new Map(state.streams.map((s) => [streamKeyOf(s), s]));
+    for (const s of list) {
+      const old = byKey.get(streamKeyOf(s));
+      if (old) {
+        old.state = s.state;
+        old.pushing = s.pushing;
+        old.p2p = s.p2p;
+        old.codecs = s.codecs;
+        old.ai = s.ai;
+        old.watchers = s.watchers;
+        old.deviceId = s.deviceId || old.deviceId;
+      } else {
+        state.streams.push(s);
+        byKey.set(streamKeyOf(s), s);
+      }
+    }
   }
-  pill.className = 'status-pill' + (cls ? ' ' + cls : '');
-  text.textContent = label;
+  syncRoomField();
+  updateDeviceStatus();
+  updateMetrics();
+  // 观看中且当前通道变化/出现时自动续播。
+  if (state.connectedIntent && state.viewMode === 'live') {
+    const cur = currentStream();
+    if (cur && cur.pushing && !player.active) {
+      startLive();
+    }
+  }
 }
 
-function wsLabel() {
-  if (state.wsState === 'connected') return '已连接';
-  if (state.wsState === 'connecting') return '连接中';
-  return '未连接';
-}
-
-function updateDiag() {
+function updateDeviceStatus() {
   const cur = currentStream();
-  const dev = currentDevice();
-  const st = state.stats;
-  $('diagTransport').textContent = 'WebRTC (WHEP)';
-  $('diagSignal').textContent = wsLabel();
-  $('diagBitrate').textContent = st.kbps ? `${st.kbps} kbps` : '--';
-  $('diagRes').textContent = st.w ? `${st.w}×${st.h} · ${st.fps} fps` : '--';
-  $('diagRtt').textContent = st.rttMs != null ? `${st.rttMs} ms` : '--';
-
-  // 高级诊断（工程师模式）
-  $('advVersion').textContent = state.version ? 'v' + state.version : '--';
-  $('advStreamPath').textContent = cur ? `${cur.app}/${cur.stream}` : '--';
-  const codecs = cur && cur.codecs ? cur.codecs : {};
-  $('advCodec').textContent = cur ? `${codecs.video || '?'} / ${codecs.audio || '?'}` : '--';
-  let media = '空闲';
-  if (playback.isActive) media = '回放中';
-  else if (state.liveMediaState === 'playing') media = '播放中';
-  else if (state.liveMediaState === 'connecting') media = '连接中';
-  else if (state.liveMediaState === 'error') media = '异常';
-  $('advMediaState').textContent = media;
-  $('advSignal').textContent = `${wsLabel()}${cur ? ' · 流 ' + cur.state : ''}${dev && isDeviceOffline(dev) ? ' · 设备离线' : ''}`;
-}
-
-function updateOffline() {
-  const overlay = $('offlineOverlay');
-  const dev = currentDevice();
-  const offline = !!dev && isDeviceOffline(dev);
-  if (!offline) {
-    state.offlineSince = 0;
-    overlay.classList.add('hidden');
+  if (!cur) {
+    setStatus('device', '未发现', 'idle');
     return;
   }
-  if (!state.offlineSince) state.offlineSince = Date.now();
-  // 离线判定加 5s 缓冲，避免设备重连/启动瞬间闪烁。
-  overlay.classList.toggle('hidden', Date.now() - state.offlineSince < 5000);
+  if (cur.pushing) {
+    setStatus('device', '在线', 'online');
+  } else if (state.connectedIntent && state.viewMode === 'live') {
+    setStatus('device', '等待推流', 'working');
+  } else if (state.wsState !== 'connected') {
+    setStatus('device', '等待连接', 'working');
+  } else {
+    setStatus('device', '离线', 'error');
+  }
 }
 
-// ── 实时预览装配 ──────────────────────────────────────────────────────────
+// ── 实时预览（WHEP）───────────────────────────────────────────────────────
 
 const ws = new SignalClient();
 
 const player = new LivePlayer({
-  video: $('liveVideo'),
-  canvas: $('aiCanvas'),
-  msgEl: $('stageMsg'),
-  aiBtn: $('aiBoxToggle'),
-  aiDot: $('aiBoxStateDot'),
+  video: $('v'),
+  canvas: $('c'),
+  msgEl: null,
   ws,
   onStats: (s) => {
     state.stats = s;
-    updateDiag();
+    updateMetrics();
   },
   onMediaState: (st) => {
-    state.liveMediaState = st;
-    updateStatus();
-    updateDiag();
+    const prev = state.mediaState;
+    state.mediaState = st;
+    if (prev !== st) {
+      if (st === 'playing') {
+        log('success', '实时画面已开始');
+        $('v').muted = state.audioMuted;
+        $('v').play().catch(() => {});
+        hideEmpty();
+        if (state.viewMode === 'live') $('liveBadge').classList.add('visible');
+        setStatus('ice', '已连接', 'online');
+        updateTalkButtons();
+      } else if (st === 'connecting') {
+        setStatus('ice', '连接中', 'working');
+      } else if (st === 'error') {
+        log('error', '实时画面异常');
+        setStatus('ice', '连接失败', 'error');
+      } else if (st === 'idle') {
+        setStatus('ice', '未建立', 'idle');
+      }
+    }
+    updatePill();
+    updateMetrics();
+    updateDeviceStatus();
+  },
+  onDetect: (count) => {
+    state.objects = count;
+    if (state.viewMode !== 'live') return;
+    $('metricObjects').textContent = String(count);
+    setStatus('ai', '运行中', 'online');
+    if (!state.firstDetectLogged) {
+      state.firstDetectLogged = true;
+      log('success', '收到首帧检测结果');
+    }
   },
 });
 
-function syncLive(force = false) {
+function startLive() {
+  if (state.viewMode !== 'live') return;
   const cur = currentStream();
   if (!cur) {
-    if (player.active) player.stop();
-    state.liveKey = '';
+    log('warn', '未发现可用设备流');
+    showEmpty('未发现设备');
     return;
   }
-  const key = `${cur.app}/${cur.stream}`;
-  if (state.wsState !== 'connected') return;
-  if (!force && key === state.liveKey && player.active) return;
-  state.liveKey = key;
-  state.offlineSince = 0;
-  $('offlineOverlay').classList.add('hidden');
+  state.room = streamKeyOf(cur);
+  $('room').value = state.room;
+  state.firstDetectLogged = false;
+  $('metricObjects').textContent = '0';
+  setStatus('ai', '等待数据', 'working');
+  setStatus('device', '等待推流', 'working');
+  setEmptyMsg('连接中…');
+  log('info', '开始观看：', state.room);
   player.start(cur.app, cur.stream);
+  updateTalkButtons();
 }
 
-// ── 回放面板 ──────────────────────────────────────────────────────────────
+function setEmptyMsg(title) {
+  showEmpty(title);
+}
 
-const playback = new PlaybackPanel({
-  video: $('pbVideo'),
-  dateLabel: $('currentDateLabel'),
-  prevDayBtn: $('prevDayBtn'),
-  nextDayBtn: $('nextDayBtn'),
-  timelineEl: $('timelineBar'),
-  infoEl: $('pbInfo'),
-  listEl: $('clipList'),
-  msgEl: $('pbMsg'),
-  speedBtns: document.querySelectorAll('.speed-btn'),
-  playPauseBtn: $('pbPlayPauseBtn'),
-  track: $('pbTrack'),
-  fill: $('pbFill'),
-  timeLabel: $('pbTimeLabel'),
-  banner: $('playbackBanner'),
-  bannerTime: $('playbackBannerTime'),
-  getChannel: () => {
-    const cur = currentStream();
-    return cur ? cur.stream : '';
-  },
-  onActiveChange: (active) => {
-    const shell = $('videoShell');
-    shell.classList.toggle('mode-playback', active);
-    $('pbVideo').classList.toggle('hidden', !active);
-    $('liveVideo').classList.toggle('hidden', active);
-    $('aiCanvas').classList.toggle('hidden', active);
-    $('playbackBanner').classList.toggle('hidden', !active);
-    $('playbackProgressBar').classList.toggle('hidden', !active);
-    $('aiBoxToggle').classList.toggle('hidden', active);
-    document.querySelector('.ptz-wrap').classList.toggle('hidden', active);
-    $('stageMsg').classList.add('hidden');
-    // 回放时静音直播画面，避免两路声音叠加。
-    $('liveVideo').muted = active ? true : state.muted;
-    updateStatus();
-    updateDiag();
-  },
-});
+function stopLive(quiet = false) {
+  const wasActive = player.active || state.mediaState !== 'idle';
+  player.stop(quiet);
+  clearObjects();
+  $('liveBadge').classList.remove('visible');
+  setStatus('ai', '未连接', 'idle');
+  setStatus('ice', '未建立', 'idle');
+  $('metricVideo').textContent = '未接收';
+  $('metricSize').textContent = '—';
+  $('metricData').textContent = '未连接';
+  updateTalkButtons();
+  return wasActive;
+}
 
-// ── 控制 ──────────────────────────────────────────────────────────────────
+// ── 控制（对讲）───────────────────────────────────────────────────────────
 
 const control = new ControlClient({
   ws,
@@ -321,463 +326,224 @@ const control = new ControlClient({
     const cur = currentStream();
     return cur ? { app: cur.app, stream: cur.stream } : null;
   },
-  logEl: $('receiptLog'),
+  logEl: null,
 });
 
-function reportControlResult(res, fallbackMsg) {
-  if (res.ok) return;
-  if (res.error === 'unsupported') toast('设备暂不支持该控制', 'err');
-  else if (res.error === 'no-stream') toast('请先选择设备', 'err');
-  else toast(fallbackMsg || '控制失败：' + (res.error || '未知错误'), 'err');
+function updateTalkButtons() {
+  const canTalk = state.viewMode === 'live' && state.connectedIntent &&
+    state.wsState === 'connected' && !!currentStream();
+  $('talk').disabled = !canTalk;
+  $('talkSide').disabled = !canTalk;
+  if (!canTalk && state.talkEnabled) setTalkUi(false);
 }
 
-// 云台
-function setupPtz() {
-  const panel = $('ptzPanel');
-  $('ptzToggleBtn').addEventListener('click', () => panel.classList.toggle('hidden'));
-  $('closePtzBtn').addEventListener('click', () => panel.classList.add('hidden'));
-  panel.querySelectorAll('[data-ptz]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const key = btn.dataset.ptz;
-      let payload;
-      if (key === 'zoom-in' || key === 'zoom-out') {
-        payload = { action: 'zoom', dir: key === 'zoom-in' ? 'in' : 'out' };
-      } else {
-        payload = { action: 'move', dir: key };
-      }
-      const res = await control.send('ptz', payload);
-      if (!res.ok) reportControlResult(res, '云台控制失败：' + (res.error || ''));
-    });
-  });
-  panel.querySelectorAll('[data-preset]').forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const res = await control.send('ptz', { action: 'preset', op: 'call', id: Number(btn.dataset.preset) || 1 });
-      if (!res.ok) reportControlResult(res, '预置位调用失败：' + (res.error || ''));
-    });
-  });
+function setTalkUi(enabled) {
+  state.talkEnabled = enabled;
+  $('talk').classList.toggle('active', enabled);
+  $('talkSide').classList.toggle('active', enabled);
+  const label = enabled ? '结束对讲' : '对讲';
+  $('talk').setAttribute('aria-label', label);
+  $('talk').dataset.tip = label;
+  $('talk').title = label;
+  $('talkSide').setAttribute('aria-label', label);
 }
 
-// 对讲（按住说话）
-function setupTalk() {
-  const btn = $('talkBtn');
-  const label = $('talkBtnLabel');
-  let talking = false;
-
-  const stop = () => {
-    if (!talking) return;
-    talking = false;
-    btn.classList.remove('talking');
-    label.textContent = '按住对讲';
-    control.send('talk', { action: 'stop' });
-  };
-
-  btn.addEventListener('pointerdown', async (e) => {
-    e.preventDefault();
-    if (talking) return;
-    if (state.wsState !== 'connected') {
-      toast('信令未连接', 'err');
-      return;
-    }
-    if (!window.isSecureContext) {
-      toast('对讲需 HTTPS 页面授权麦克风（当前为 HTTP）', 'err');
-      return;
-    }
-    talking = true;
-    btn.classList.add('talking');
-    label.textContent = '松开发送';
+async function toggleTalk() {
+  if (!state.connectedIntent || state.viewMode !== 'live') {
+    log('warn', '请先观看实时画面');
+    return;
+  }
+  if (!state.talkEnabled) {
+    log('info', '请求开启对讲');
     const res = await control.send('talk', { action: 'start' });
     if (!res.ok) {
-      if (res.error === 'unsupported') toast('设备暂不支持对讲', 'err');
-      else if (res.error !== 'no-stream') toast('对讲失败：' + (res.error || ''), 'err');
-      talking = false;
-      btn.classList.remove('talking');
-      label.textContent = '按住对讲';
-    }
-  });
-  btn.addEventListener('pointerup', stop);
-  btn.addEventListener('pointercancel', stop);
-  btn.addEventListener('pointerleave', stop);
-}
-
-// AI 规则开关
-function setupAiRules() {
-  document.querySelectorAll('.ai-rule-input').forEach((el) => {
-    el.addEventListener('change', async () => {
-      const enabled = el.checked;
-      const res = await control.send('ai', { action: 'set', rule: el.dataset.rule, enabled });
-      if (!res.ok) {
-        el.checked = !enabled;
-        reportControlResult(res, '规则下发失败：' + (res.error || ''));
-      }
-    });
-  });
-}
-
-// ── 底部控制栏 ────────────────────────────────────────────────────────────
-
-function setupMute() {
-  const btn = $('muteBtn');
-  const use = btn.querySelector('use');
-  const video = $('liveVideo');
-  video.muted = state.muted;
-  use.setAttribute('href', state.muted ? '#i-volume-x' : '#i-volume-2');
-  btn.addEventListener('click', () => {
-    state.muted = !state.muted;
-    if (!playback.isActive) video.muted = state.muted;
-    use.setAttribute('href', state.muted ? '#i-volume-x' : '#i-volume-2');
-  });
-}
-
-function setupSnapshot() {
-  $('snapshotBtn').addEventListener('click', () => {
-    const video = playback.isActive ? $('pbVideo') : $('liveVideo');
-    if (!video.videoWidth || !video.videoHeight) {
-      toast('画面未就绪', 'err');
+      log('error', res.error === 'unsupported' ? '设备不支持对讲' : `对讲失败：${res.error}`);
       return;
     }
-    const canvas = document.createElement('canvas');
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    try {
-      canvas.getContext('2d').drawImage(video, 0, 0, canvas.width, canvas.height);
-    } catch {
-      toast('截图失败：画面受浏览器安全策略限制', 'err');
-      return;
-    }
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        toast('截图失败', 'err');
-        return;
-      }
-      const dev = currentDevice();
-      const ts = fmtFull(Date.now()).replace(/[-: ]/g, '');
-      downloadBlob(blob, `${(dev && dev.name) || 'camera'}_${ts}.png`);
-      const flash = $('shutterFlash');
-      flash.classList.remove('flash');
-      void flash.offsetWidth;
-      flash.classList.add('flash');
-      toast('截图已保存', 'ok');
-    }, 'image/png');
-  });
-}
-
-function setupLocalRecord() {
-  const btn = $('recordBtn');
-  const indicator = $('recIndicator');
-  const timerEl = $('recTimer');
-  let mr = null;
-  let chunks = [];
-  let startAt = 0;
-  let recTimer = 0;
-
-  const reset = () => {
-    mr = null;
-    chunks = [];
-    btn.classList.remove('recording');
-    indicator.classList.add('hidden');
-    clearInterval(recTimer);
-    recTimer = 0;
-  };
-
-  btn.addEventListener('click', () => {
-    if (mr) {
-      try {
-        mr.stop();
-      } catch {
-        reset();
-      }
-      return;
-    }
-    if (playback.isActive) {
-      toast('回放模式下不支持本地录屏', 'err');
-      return;
-    }
-    const video = $('liveVideo');
-    const src = video.srcObject;
-    if (!src) {
-      toast('画面未就绪', 'err');
-      return;
-    }
-    if (!window.MediaRecorder) {
-      toast('当前浏览器不支持本地录屏', 'err');
-      return;
-    }
-    const stream = src instanceof MediaStream ? src : video.captureStream ? video.captureStream() : null;
-    if (!stream) {
-      toast('当前浏览器不支持本地录屏', 'err');
-      return;
-    }
-    const mime = ['video/webm;codecs=vp8', 'video/webm;codecs=vp9', 'video/webm', 'video/mp4'].find((m) =>
-      window.MediaRecorder.isTypeSupported(m)
-    );
-    try {
-      mr = new window.MediaRecorder(stream, mime ? { mimeType: mime } : undefined);
-    } catch (e) {
-      toast('启动录屏失败：' + e.message, 'err');
-      reset();
-      return;
-    }
-    chunks = [];
-    mr.ondataavailable = (e) => {
-      if (e.data && e.data.size) chunks.push(e.data);
-    };
-    mr.onstop = () => {
-      const type = (mr && mr.mimeType) || mime || 'video/webm';
-      const blob = new Blob(chunks, { type });
-      const ext = type.includes('mp4') ? 'mp4' : 'webm';
-      const dev = currentDevice();
-      const ts = fmtFull(Date.now()).replace(/[-: ]/g, '');
-      reset();
-      if (blob.size) {
-        downloadBlob(blob, `${(dev && dev.name) || 'camera'}_${ts}.${ext}`);
-        toast('本地录屏已保存', 'ok');
-      }
-    };
-    mr.onerror = () => {
-      reset();
-      toast('本地录屏出错', 'err');
-    };
-    try {
-      mr.start(1000);
-    } catch (e) {
-      toast('启动录屏失败：' + e.message, 'err');
-      reset();
-      return;
-    }
-    startAt = Date.now();
-    btn.classList.add('recording');
-    indicator.classList.remove('hidden');
-    timerEl.textContent = '00:00';
-    recTimer = setInterval(() => {
-      const s = Math.floor((Date.now() - startAt) / 1000);
-      timerEl.textContent = `${String(Math.floor(s / 60)).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}`;
-    }, 500);
-  });
-}
-
-function setupFullscreenAndPip() {
-  $('fullscreenBtn').addEventListener('click', () => {
-    const shell = $('videoShell');
-    if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
-    else if (shell.requestFullscreen) shell.requestFullscreen().catch(() => toast('当前浏览器不支持全屏', 'err'));
-    else toast('当前浏览器不支持全屏', 'err');
-  });
-  $('pipBtn').addEventListener('click', async () => {
-    const video = playback.isActive ? $('pbVideo') : $('liveVideo');
-    if (!document.pictureInPictureEnabled || !video.requestPictureInPicture) {
-      toast('当前浏览器不支持画中画', 'err');
-      return;
-    }
-    try {
-      if (document.pictureInPictureElement) await document.exitPictureInPicture();
-      else await video.requestPictureInPicture();
-    } catch (e) {
-      toast('画中画启动失败：' + e.message, 'err');
-    }
-  });
-}
-
-// ── 抽屉 ──────────────────────────────────────────────────────────────────
-
-function refreshPlaybackIfOpen() {
-  if (state.drawerView === 'playback' && $('sideDrawer').classList.contains('open')) playback.open();
-}
-
-function openDrawer(view) {
-  state.drawerView = view;
-  const drawer = $('sideDrawer');
-  drawer.classList.add('open');
-  $('drawerPlaybackContent').classList.toggle('hidden', view !== 'playback');
-  $('drawerSettingsContent').classList.toggle('hidden', view !== 'settings');
-  $('drawerTitle').textContent = view === 'playback' ? '录像回放' : '设置与诊断';
-  const icon = document.querySelector('#sideDrawer .drawer-title use');
-  if (icon) icon.setAttribute('href', view === 'playback' ? '#i-history' : '#i-settings');
-  if (view === 'playback') playback.open();
-  if (view === 'settings') {
-    $('tokenInput').value = getToken();
-    updateDiag();
+    setTalkUi(true);
+    log('success', '对讲已开启');
+  } else {
+    const res = await control.send('talk', { action: 'stop' });
+    setTalkUi(false);
+    if (res.ok) log('info', '对讲已关闭');
+    else log('warn', `对讲关闭失败：${res.error}`);
   }
 }
 
-function closeDrawer() {
-  const drawer = $('sideDrawer');
-  if (!drawer.classList.contains('open')) return;
-  drawer.classList.remove('open');
-  if (state.drawerView === 'playback') playback.close();
-  state.drawerView = '';
+// ── 静音 / 全屏 ───────────────────────────────────────────────────────────
+
+function setMuteUi(muted) {
+  state.audioMuted = muted;
+  $('muteSide').classList.toggle('active', muted);
+  $('muteSide').setAttribute('aria-label', muted ? '取消静音' : '静音');
+  if (state.viewMode === 'replay') {
+    $('v').muted = true;
+  } else {
+    $('v').muted = muted;
+  }
 }
 
-function setupDrawer() {
-  $('closeDrawerBtn').addEventListener('click', closeDrawer);
-  $('backToLiveBtn').addEventListener('click', closeDrawer);
-  $('playbackDrawerBtn').addEventListener('click', () => {
-    if (state.drawerView === 'playback' && $('sideDrawer').classList.contains('open')) closeDrawer();
-    else openDrawer('playback');
-  });
-  $('settingsBtn').addEventListener('click', () => {
-    if (state.drawerView === 'settings' && $('sideDrawer').classList.contains('open')) closeDrawer();
-    else openDrawer('settings');
-  });
+function requestFullscreen() {
+  const target = $('stage');
+  const request = target.requestFullscreen || target.webkitRequestFullscreen;
+  if (request) {
+    const result = request.call(target);
+    result?.catch?.((error) => log('warn', '无法进入全屏：', error));
+  } else {
+    log('warn', '当前浏览器不支持全屏');
+  }
+}
 
-  // 高级诊断折叠
-  $('toggleAdvancedDiag').addEventListener('click', () => {
-    const panel = $('advancedDiagPanel');
-    const hidden = panel.classList.toggle('hidden');
-    $('toggleAdvancedDiag').classList.toggle('open', !hidden);
-  });
-  $('clearReceiptBtn').addEventListener('click', () => control.clearLog());
+// ── 回放 ──────────────────────────────────────────────────────────────────
 
-  // 令牌
-  $('tokenSave').addEventListener('click', () => {
-    const v = $('tokenInput').value.trim();
-    if (!v) {
-      toast('请输入访问令牌', 'err');
-      return;
+const playback = new PlaybackController({
+  video: $('v'),
+  daySelect: $('replayDay'),
+  statusEl: $('replayStatus'),
+  getChannel: () => {
+    const cur = currentStream();
+    return cur ? cur.stream : '';
+  },
+  onLog: log,
+  onEmpty: (text) => {
+    if (text === null) hideEmpty();
+    else showEmpty(text);
+  },
+  onPlaying: (playing) => {
+    if (state.viewMode === 'replay') {
+      setGlobalState('回放', playing ? 'online' : 'working');
     }
-    setToken(v);
-    // 清掉 URL 上的 ?token= 再刷新，统一以 localStorage 为准。
-    location.replace(location.pathname);
-  });
-  $('tokenClear').addEventListener('click', () => {
-    clearToken();
-    location.replace(location.pathname);
-  });
-  $('tokenInput').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter') $('tokenSave').click();
-  });
+  },
+});
+
+// ── 视图切换 ──────────────────────────────────────────────────────────────
+
+function updateButton() {
+  const go = $('go');
+  const replay = state.viewMode === 'replay';
+  const disconnect = state.connectedIntent && !replay;
+  go.classList.toggle('disconnect', disconnect);
+  $('talk').hidden = replay;
+  $('talkSide').hidden = replay;
+  $('talkSide').disabled = replay || !state.connectedIntent;
+  if (replay) {
+    go.setAttribute('aria-label', '刷新回放列表');
+    go.innerHTML =
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.2-5.5"/><path d="M20 4v6h-6"/></svg><span id="goLabel">刷新</span>`;
+  } else if (disconnect) {
+    go.setAttribute('aria-label', '断开连接');
+    go.innerHTML =
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/><circle cx="12" cy="12" r="8.5"/></svg><span id="goLabel">断开</span>`;
+  } else {
+    go.setAttribute('aria-label', '开始观看');
+    go.innerHTML =
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="m10 8.8 6 3.2-6 3.2z" fill="currentColor" stroke="none"/></svg><span id="goLabel">观看</span>`;
+  }
 }
 
-// ── 顶部交互 ──────────────────────────────────────────────────────────────
-
-function setupHeader() {
-  $('deviceBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    $('deviceMenu').classList.toggle('hidden');
-    $('diagPopover').classList.add('hidden');
-  });
-  $('statusPillBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    $('diagPopover').classList.toggle('hidden');
-    $('deviceMenu').classList.add('hidden');
-  });
-  $('closeDiagBtn').addEventListener('click', () => $('diagPopover').classList.add('hidden'));
-  document.addEventListener('click', (e) => {
-    const menu = $('deviceMenu');
-    const pop = $('diagPopover');
-    if (!menu.contains(e.target) && !$('deviceBtn').contains(e.target)) menu.classList.add('hidden');
-    if (!pop.contains(e.target) && !$('statusPillBtn').contains(e.target)) pop.classList.add('hidden');
-  });
-
-  document.querySelectorAll('.quality-btn').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      const q = btn.dataset.quality;
-      const dev = currentDevice();
-      if (!dev) {
-        toast('暂无设备', 'err');
-        return;
-      }
-      if (!dev.streams.some((s) => s.stream === q)) {
-        toast(q === 'sub' ? '该设备未提供流畅流（sub）' : '该设备未提供高清流（main）', 'err');
-        return;
-      }
-      if (q === state.quality && currentStream() && currentStream().stream === q) return;
-      state.quality = q;
-      localStorage.setItem(QUALITY_KEY, q);
-      playback.close();
-      refreshPlaybackIfOpen();
-      updateQualityButtons();
-      syncLive(true);
-    });
-  });
-
-  $('retryConnectBtn').addEventListener('click', () => {
-    $('offlineOverlay').classList.add('hidden');
-    state.offlineSince = 0;
-    refreshStreams().then(() => syncLive(true));
-  });
+function disconnect(reason = '用户主动断开') {
+  state.connectedIntent = false;
+  stopLive();
+  updateButton();
+  updateDeviceStatus();
+  updatePill();
+  showEmpty('等待连接');
+  if (reason) log('info', reason);
 }
 
-// ── 数据刷新 ──────────────────────────────────────────────────────────────
+function setViewMode(mode) {
+  if (mode === state.viewMode) return;
+  state.viewMode = mode;
+  const replay = mode === 'replay';
+  $('modeLive').classList.toggle('active', !replay);
+  $('modeReplay').classList.toggle('active', replay);
+  $('modeLive').setAttribute('aria-selected', String(!replay));
+  $('modeReplay').setAttribute('aria-selected', String(replay));
+  $('replayBar').classList.toggle('hidden', !replay);
+  $('c').style.display = replay ? 'none' : '';
+  $('liveBadge').classList.remove('visible');
 
-async function refreshStreams() {
-  let data;
-  try {
-    data = await api.streams();
-  } catch {
-    return; // 无令牌/服务不可达时忽略，等信令连上后刷新
+  if (replay) {
+    if (state.connectedIntent) disconnect('切换到回放');
+    clearObjects();
+    setStatus('ai', '未连接', 'idle');
+    setStatus('ice', '未建立', 'idle');
+    setStatus('device', '等待连接', 'working');
+    $('metricVideo').textContent = '回放中';
+    $('metricSize').textContent = '—';
+    $('metricData').textContent = '录像';
+    setGlobalState('回放', 'working');
+    showEmpty('正在加载录像…');
+    updateButton();
+    updateTalkButtons();
+    playback.open();
+  } else {
+    playback.close();
+    $('v').srcObject = null;
+    $('v').muted = state.audioMuted;
+    clearObjects();
+    $('metricVideo').textContent = '未接收';
+    $('metricSize').textContent = '—';
+    $('metricData').textContent = '未连接';
+    setGlobalState('未连接');
+    showEmpty('等待连接');
+    updateButton();
+    updateTalkButtons();
+    updateDeviceStatus();
+    updatePill();
   }
-  const list = ((data && data.streams) || []).map(normalizeStream);
-  state.streams = list;
-  const devs = devices();
-  if (!devs.some((d) => d.key === state.deviceId)) {
-    state.deviceId = devs.length ? devs[0].key : '';
-    if (state.deviceId) localStorage.setItem(DEVICE_KEY, state.deviceId);
-  }
-  updateDeviceUI();
-  syncLive();
 }
 
-/** 用 viewer.list 的信令目录更新流状态（保留 /api/streams 给出的 online）。 */
-function mergeViewerList(list) {
-  if (!Array.isArray(list)) return;
-  const byKey = new Map(state.streams.map((s) => [`${s.app}/${s.stream}`, s]));
-  for (const raw of list) {
-    const s = normalizeStream(raw);
-    const key = `${s.app}/${s.stream}`;
-    const old = byKey.get(key);
-    if (old) {
-      old.state = s.state;
-      old.pushing = s.pushing;
-      old.p2p = s.p2p;
-      old.codecs = s.codecs;
-      old.ai = s.ai;
-      old.watchers = s.watchers;
-      old.deviceId = s.deviceId || old.deviceId;
-    } else {
-      state.streams.push(s);
-      byKey.set(key, s);
-    }
-  }
-  const devs = devices();
-  if (!devs.some((d) => d.key === state.deviceId)) {
-    state.deviceId = devs.length ? devs[0].key : '';
-    if (state.deviceId) localStorage.setItem(DEVICE_KEY, state.deviceId);
-  }
-  updateDeviceUI();
-  syncLive();
+// ── 令牌 ──────────────────────────────────────────────────────────────────
+
+function showTokenField() {
+  $('tokenField').hidden = false;
+  $('tokenHint').hidden = false;
+  $('tokenInput').focus();
 }
 
-async function refreshHealth() {
-  try {
-    const h = await api.health();
-    if (h.version) state.version = h.version;
-  } catch {
-    /* 忽略，状态胶囊已反映连接状态 */
-  }
-  updateDiag();
+function hideTokenField() {
+  $('tokenField').hidden = true;
+  $('tokenHint').hidden = true;
 }
 
 // ── 信令事件 ──────────────────────────────────────────────────────────────
 
 function setupSignal() {
   ws.addEventListener('state', (ev) => {
-    state.wsState = ev.detail.state;
-    updateStatus();
-    updateDiag();
-    if (ev.detail.state === 'connected') {
+    const st = ev.detail.state;
+    const detail = ev.detail.detail || '';
+    if (st === state.wsState) return;
+    state.wsState = st;
+    if (st === 'connected') {
+      setStatus('ws', '已连接', 'online');
+      log('success', '信令服务已连接');
+      hideTokenField();
       ws.request('viewer.list', {}, 4000)
         .then((resp) => {
-          if (resp.payload && resp.payload.streams) mergeViewerList(resp.payload.streams);
+          if (resp.payload && resp.payload.streams) {
+            applyStreamList(resp.payload.streams, true);
+          }
           refreshStreams();
         })
         .catch(() => {});
-      state.liveKey = '';
-      syncLive(true);
-    } else if (ev.detail.state === 'disconnected') {
-      state.liveKey = '';
-      state.liveMediaState = 'idle';
-      updateStatus();
+      if (state.connectedIntent && state.viewMode === 'live') {
+        // live.js 会在信令重连后自动重新订阅，这里只更新状态。
+        log('info', '信令已恢复，等待画面恢复');
+      }
+    } else if (st === 'connecting') {
+      setStatus('ws', '连接中', 'working');
+      log('info', '正在连接信令服务');
+    } else {
+      setStatus('ws', '未连接', 'idle');
+      if (state.connectedIntent && state.viewMode === 'live') {
+        log('warn', detail ? `信令已断开：${detail}` : '信令连接已断开，正在重连');
+        showEmpty('信令断开，正在重连…');
+      }
     }
+    updatePill();
+    updateDeviceStatus();
+    updateTalkButtons();
   });
 
   ws.addEventListener('message', (ev) => {
@@ -787,48 +553,145 @@ function setupSignal() {
     if (msg.type === 'stream.state') {
       const item = state.streams.find((s) => s.app === p.app && s.stream === p.stream);
       if (item) {
+        const wasPushing = item.pushing;
         item.state = p.state;
         item.pushing = p.state === 'pushing';
-        if (p.state === 'pushing') item.online = true;
-        updateDeviceUI();
-        syncLive();
+        if (item.pushing) item.online = true;
+        if (wasPushing !== item.pushing) {
+          log(item.pushing ? 'success' : 'warn',
+            `流 ${p.app}/${p.stream} ${item.pushing ? '开始推流' : '已停止推流'}`);
+          updateDeviceStatus();
+          updateMetrics();
+          if (state.connectedIntent && state.viewMode === 'live' && !item.pushing) {
+            showEmpty('设备暂未推流，等待中…');
+          }
+        }
       }
     }
   });
 }
 
-// ── 时钟 ──────────────────────────────────────────────────────────────────
+// ── 数据刷新 ──────────────────────────────────────────────────────────────
 
-function setupClock() {
-  const tick = () => {
-    $('liveTimestamp').textContent = fmtFull(Date.now());
-    updateOffline();
-  };
-  tick();
-  setInterval(tick, 1000);
+async function refreshStreams() {
+  let data;
+  try {
+    data = await api.streams();
+  } catch (e) {
+    if (/unauthorized|401/i.test(e.message || '')) {
+      log('warn', '访问令牌无效或已过期，请重新填写');
+      showTokenField();
+    }
+    return;
+  }
+  applyStreamList((data && data.streams) || [], false);
+}
+
+async function refreshHealth() {
+  try {
+    await api.health();
+  } catch {
+    /* 忽略 */
+  }
+}
+
+// ── 交互面板 ──────────────────────────────────────────────────────────────
+
+function setupControls() {
+  $('go').addEventListener('click', () => {
+    if (state.viewMode === 'replay') {
+      playback.refresh();
+      return;
+    }
+    if (state.connectedIntent) {
+      disconnect();
+      return;
+    }
+    if (!getToken()) {
+      log('warn', '请先填写访问令牌');
+      showTokenField();
+      return;
+    }
+    state.connectedIntent = true;
+    updateButton();
+    updateTalkButtons();
+    if (state.wsState !== 'connected') ws.connect();
+    if (!state.streams.length) {
+      refreshStreams().then(() => {
+        log('info', '流目录已刷新');
+        startLive();
+      });
+    } else {
+      startLive();
+    }
+    updatePill();
+  });
+
+  $('modeLive').addEventListener('click', () => setViewMode('live'));
+  $('modeReplay').addEventListener('click', () => setViewMode('replay'));
+
+  $('talk').addEventListener('click', toggleTalk);
+  $('talkSide').addEventListener('click', toggleTalk);
+
+  $('muteSide').addEventListener('click', () => {
+    setMuteUi(!state.audioMuted);
+    log('info', state.audioMuted ? '已静音' : '已取消静音');
+  });
+
+  $('fullscreen').addEventListener('click', requestFullscreen);
+  $('fullscreenSide').addEventListener('click', requestFullscreen);
+
+  $('clearLog').addEventListener('click', () => {
+    logRecords = [];
+    $('log').textContent = '';
+  });
+
+  $('copyLog').addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(logRecords.join('\n'));
+      log('success', '日志已复制');
+    } catch (error) {
+      log('warn', '复制失败：', error);
+    }
+  });
+
+  $('tokenInput').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    const v = $('tokenInput').value.trim();
+    if (!v) return;
+    setToken(v);
+    location.replace(location.pathname);
+  });
+
+  $('v').addEventListener('loadedmetadata', () => {
+    const width = $('v').videoWidth;
+    const height = $('v').videoHeight;
+    if (!width || !height) return;
+    if (state.viewMode === 'live') {
+      $('stage').style.aspectRatio = `${width} / ${height}`;
+      $('metricSize').textContent = `${width}×${height}`;
+    }
+  });
 }
 
 // ── 启动 ──────────────────────────────────────────────────────────────────
 
-setupHeader();
-setupPtz();
-setupTalk();
-setupAiRules();
-setupMute();
-setupSnapshot();
-setupLocalRecord();
-setupFullscreenAndPip();
-setupDrawer();
+setupControls();
 setupSignal();
-setupClock();
+setMuteUi(false);
+
+const urlRoom = new URLSearchParams(location.search).get('room');
+if (urlRoom) state.room = urlRoom;
+syncRoomField();
 
 (async function boot() {
+  log('info', '页面已就绪');
   if (!getToken()) {
-    // 首次访问：直接打开设置抽屉，引导填写访问令牌。
-    openDrawer('settings');
-    $('tokenInput').focus();
-    toast('请先填写访问令牌', '');
-    updateDeviceUI();
+    showTokenField();
+    log('warn', '缺少访问令牌，请填写 viewer token 后按回车');
+    updateButton();
+    updatePill();
+    updateDeviceStatus();
     return;
   }
   await refreshStreams();
@@ -836,4 +699,19 @@ setupClock();
   ws.connect();
   setInterval(refreshStreams, 10000);
   setInterval(refreshHealth, 15000);
+  if (location.hash === '#replay') {
+    setViewMode('replay');
+  }
 })();
+
+window.addEventListener('beforeunload', () => {
+  try { ws.close(); } catch (_) {}
+  try { player.stop(true); } catch (_) {}
+  try { playback.close(); } catch (_) {}
+});
+
+// 清掉 URL 上的 ?token= 参数，避免刷新后仍留在地址栏/历史里。
+if (new URLSearchParams(location.search).has('token') && getToken()) {
+  log('info', '令牌已保存到本机浏览器');
+  history.replaceState(null, '', location.pathname + location.hash);
+}

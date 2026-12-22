@@ -1,11 +1,13 @@
 // live.js：实时预览。流程：
-//   信令 viewer.subscribe → 获得 whepUrl（WHEP 用当前登录的 zc1 token）→ 等待流状态 pushing →
-//   WHEP POST(SDP offer) 建 RTCPeerConnection → <video> 播放；
-//   ai.detect 事件在 canvas 上叠加检测框；周期 getStats 通过 onStats 回调上报码率/帧率/RTT。
+//   信令 viewer.subscribe → 设备支持 P2P 时优先 p2p.request → 设备 offer → 浏览器 answer/candidate
+//   直连设备（局域网或经云端 TURN 中转，不落云端媒体中转）；失败/不支持则回退 WHEP：
+//   whepUrl（短时播放票据）→ 等待流状态 pushing → WHEP POST(SDP offer) 建 RTCPeerConnection →
+//   <video> 播放；ai.detect 事件在 canvas 上叠加检测框；周期 getStats 上报码率/帧率/RTT。
 
 import { getToken } from './api.js';
 
 const WHEP_RETRY_MAX = 5;
+const P2P_TIMEOUT_MS = 8000;
 const AI_EXPIRE_MS = 1500;
 
 // 检测类别编号到显示颜色的映射（与设备端 YOLO 类别对应，未知类别用默认色）。
@@ -24,25 +26,34 @@ export class LivePlayer {
    * @param {HTMLVideoElement} o.video
    * @param {HTMLCanvasElement} o.canvas
    * @param {HTMLElement} o.msgEl      画面中央的状态/错误提示
-   * @param {HTMLButtonElement} o.aiBtn AI 框开关按钮
-   * @param {HTMLElement} o.aiDot      AI 框开关上的状态圆点
+   * @param {HTMLButtonElement} [o.aiBtn] AI 框开关按钮（可空）
+   * @param {HTMLElement} [o.aiDot]      AI 框开关上的状态圆点（可空）
    * @param {SignalClient} o.ws
    * @param {(s: object) => void} [o.onStats] 每秒统计：{kbps,fps,w,h,lost,rttMs}
    * @param {(st: string) => void} [o.onMediaState] 媒体状态：idle/connecting/playing/error
+   * @param {(objs: number) => void} [o.onDetect] 收到 ai.detect 时回调目标数量
    */
-  constructor({ video, canvas, msgEl, aiBtn, aiDot, ws, onStats, onMediaState }) {
+  constructor({ video, canvas, msgEl, aiBtn, aiDot, ws, onStats, onMediaState, onDetect }) {
     this.video = video;
     this.canvas = canvas;
     this.msgEl = msgEl;
-    this.aiBtn = aiBtn;
-    this.aiDot = aiDot;
+    this.aiBtn = aiBtn || null;
+    this.aiDot = aiDot || null;
     this.ws = ws;
     this.onStats = onStats || (() => {});
     this.onMediaState = onMediaState || (() => {});
+    this.onDetect = onDetect || (() => {});
 
     this.aiOn = true;
-    this.sub = null; // {app, stream, whepUrl, state}
-    this.pc = null;
+    this.sub = null; // {app, stream, whepUrl, ticket, state, p2p}
+    this.pc = null; // 当前播放 RTCPeerConnection（WHEP 或 P2P 共用）
+    this.p2pPc = null; // P2P 会话（与 this.pc 同值，用来区分传输方式）
+    this.p2pPeer = '';
+    this.p2pPendingCands = [];
+    this.p2pWaitingOffer = false;
+    this.p2pFailed = false;
+    this.p2pTimer = null;
+    this.iceServers = [];
     this.whepResource = null;
     this.whepStarting = false;
     this.whepRetries = 0;
@@ -52,21 +63,25 @@ export class LivePlayer {
     this.lastFrames = -1;
     this.stallCount = 0;
     this.stallLimit = 8;
-    this.det = null; // {w, h, objs, ts}
+    this.det = null; // {w,h,objs,ts}
     this.active = false;
     this.rafId = 0;
     this.mediaState = 'idle';
 
-    ws.addEventListener('message', (ev) => this._onSignal(ev.detail));
+    this._onMsg = (ev) => this._onSignal(ev.detail);
+    ws.addEventListener('message', this._onMsg);
     ws.addEventListener('state', (ev) => {
-      if (ev.detail.state === 'connected' && this.active && this.sub) {
-        // 信令重连后服务端已按旧连接清理订阅，这里自动重新订阅并恢复 WHEP。
-        const { app, stream } = this.sub;
-        this.start(app, stream);
+      if (ev.detail.state === 'connected') {
+        this._fetchTurnCreds();
+        if (this.active && this.sub) {
+          // 信令重连后服务端已按旧连接清理订阅，这里自动重新订阅并恢复播放。
+          const { app, stream } = this.sub;
+          this.start(app, stream);
+        }
       }
     });
     this._syncAiBtn();
-    this.aiBtn.addEventListener('click', () => this.toggleAi());
+    if (this.aiBtn) this.aiBtn.addEventListener('click', () => this.toggleAi());
   }
 
   toggleAi() {
@@ -86,7 +101,7 @@ export class LivePlayer {
   }
 
   _syncAiBtn() {
-    this.aiBtn.classList.toggle('on', this.aiOn);
+    if (this.aiBtn) this.aiBtn.classList.toggle('on', this.aiOn);
     if (this.aiDot) this.aiDot.classList.toggle('on', this.aiOn);
   }
 
@@ -120,28 +135,41 @@ export class LivePlayer {
       whepUrl: p.whepUrl || '',
       ticket: p.ticket || '',
       state: p.state || 'idle',
+      p2p: !!p.p2p,
     };
     this.active = true;
     this.whepRetries = 0;
-    if (!this.sub.whepUrl) {
-      this._setMsg('信令未返回 whepUrl（检查 server.public_url 配置）');
-      this._setMediaState('error');
-      return;
-    }
+    this.p2pFailed = false;
     if (this.sub.state === 'pushing') {
       this._setMsg('');
-      this._startWhep();
+      this._startPlayback();
     } else {
       this._setMsg('等待设备推流…');
     }
   }
 
-  /** 停止预览：退订 + 删除 WHEP 资源 + 清理画面。quiet=true 仅做本地清理。 */
+  /** 按当前订阅选择传输：P2P 优先，失败/不支持回退 WHEP。 */
+  _startPlayback() {
+    if (!this.sub || this.sub.state !== 'pushing') return;
+    if (this.sub.p2p && !this.p2pFailed) {
+      this._startP2P();
+      return;
+    }
+    if (!this.sub.whepUrl) {
+      this._setMsg('信令未返回 whepUrl（检查 server.public_url 配置）');
+      this._setMediaState('error');
+      return;
+    }
+    this._startWhep();
+  }
+
+  /** 停止预览：退订 + 拆除播放会话 + 清理画面。quiet=true 仅做本地清理。 */
   stop(quiet = false) {
     if (this.whepRetryTimer) {
       clearTimeout(this.whepRetryTimer);
       this.whepRetryTimer = null;
     }
+    this._abortP2P();
     this._abortWhep();
     if (this.rafId) {
       cancelAnimationFrame(this.rafId);
@@ -191,8 +219,202 @@ export class LivePlayer {
     }
   }
 
+  // ── 播放传输选择 ──
+
+  async _fetchTurnCreds() {
+    const host = location.hostname || '127.0.0.1';
+    this.iceServers = [{ urls: 'stun:' + host + ':3478' }];
+    try {
+      const r = await this.ws.request('turn.credentials', {}, 4000);
+      const p = r.payload || {};
+      if (p.username && p.password) {
+        this.iceServers.push({
+          urls: 'turn:' + host + ':3478?transport=udp',
+          username: p.username,
+          credential: p.password,
+        });
+      }
+    } catch {
+      /* TURN 不可用时仍有 host / STUN 候选（同局域网可直连） */
+    }
+  }
+
+  // ── P2P 直连（设备 offer → 浏览器 answer/candidate；失败回退 WHEP）──
+
+  _abortP2P() {
+    if (this.p2pTimer) {
+      clearTimeout(this.p2pTimer);
+      this.p2pTimer = null;
+    }
+    const pc = this.p2pPc;
+    this.p2pPc = null;
+    this.p2pPeer = '';
+    this.p2pPendingCands = [];
+    this.p2pWaitingOffer = false;
+    if (pc) {
+      pc.onicecandidate = null;
+      pc.ontrack = null;
+      pc.onconnectionstatechange = null;
+      try {
+        pc.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (this.pc && (!pc || this.pc === pc)) {
+      if (this.statsTimer) {
+        clearInterval(this.statsTimer);
+        this.statsTimer = null;
+      }
+      this.prevStats = null;
+      this.lastFrames = -1;
+      this.pc = null;
+    }
+  }
+
+  _startP2P() {
+    if (!this.sub || !this.sub.p2p || this.p2pFailed) return;
+    if (this.p2pPc || this.p2pWaitingOffer) return;
+    this.p2pWaitingOffer = true;
+    this._setMsg('P2P 连接设备中…');
+    this._setMediaState('connecting');
+    try {
+      this.ws.send('p2p.request', { app: this.sub.app, stream: this.sub.stream });
+    } catch {
+      this.p2pWaitingOffer = false;
+      this.p2pFailed = true;
+      this._fallbackWhep();
+      return;
+    }
+    this.p2pTimer = setTimeout(() => {
+      this.p2pTimer = null;
+      if (this.p2pPc || this.pc || !this.sub || !this.sub.p2p) return;
+      this.p2pWaitingOffer = false;
+      this.p2pFailed = true;
+      this._setMsg('P2P 建立超时，切换中转…');
+      this._fallbackWhep();
+    }, P2P_TIMEOUT_MS);
+  }
+
+  _fallbackWhep() {
+    if (!this.sub || this.sub.state !== 'pushing') return;
+    if (!this.sub.whepUrl) {
+      this._setMsg('信令未返回 whepUrl（检查 server.public_url 配置）');
+      this._setMediaState('error');
+      return;
+    }
+    this.whepRetries = 0;
+    this._startWhep();
+  }
+
+  _flushP2PCands(pc) {
+    const list = this.p2pPendingCands;
+    this.p2pPendingCands = [];
+    if (!pc || !list.length) return;
+    list.forEach((cand) => {
+      pc.addIceCandidate(cand).catch(() => {});
+    });
+  }
+
+  _addRemoteCandidates(text) {
+    const pc = this.p2pPc;
+    if (!pc || !text) return;
+    for (let raw of String(text).split(/\r?\n/)) {
+      let line = raw.trim();
+      if (line.startsWith('a=')) line = line.slice(2);
+      if (!line.startsWith('candidate:')) continue;
+      const cand = { candidate: line, sdpMid: '0', sdpMLineIndex: 0 };
+      if (!pc.remoteDescription || !pc.remoteDescription.type) {
+        this.p2pPendingCands.push(cand);
+      } else {
+        pc.addIceCandidate(cand).catch(() => {});
+      }
+    }
+  }
+
+  async _handleP2POffer(p) {
+    if (!this.sub || !p || !p.sdp || !p.from) return;
+    if (this.p2pPc && this.p2pPeer === p.from) return;
+    if (this.p2pPc) this._abortP2P();
+    if (this.p2pTimer) {
+      clearTimeout(this.p2pTimer);
+      this.p2pTimer = null;
+    }
+    this.p2pWaitingOffer = false;
+    let pc;
+    try {
+      pc = new RTCPeerConnection({ iceServers: this.iceServers });
+    } catch {
+      this.p2pFailed = true;
+      this._fallbackWhep();
+      return;
+    }
+    this.p2pPc = pc;
+    this.p2pPeer = p.from;
+    this.p2pPendingCands = [];
+    pc.ontrack = (ev) => {
+      if (this.p2pPc !== pc) return;
+      const stream = ev.streams && ev.streams[0];
+      this.video.srcObject = stream || new MediaStream([ev.track]);
+      this.video.play().catch(() => {});
+      this._setMsg('');
+      this._setMediaState('playing');
+    };
+    pc.onicecandidate = (ev) => {
+      if (this.p2pPc !== pc || !ev.candidate || !this.sub) return;
+      try {
+        this.ws.send('p2p.candidate', {
+          app: this.sub.app,
+          stream: this.sub.stream,
+          candidate: ev.candidate.candidate,
+        });
+      } catch {
+        /* 信令断开时忽略 */
+      }
+    };
+    pc.onconnectionstatechange = () => {
+      if (this.p2pPc !== pc) return;
+      const st = pc.connectionState;
+      if (st === 'connected') {
+        this._setMsg('');
+        this._setMediaState('playing');
+      } else if (st === 'failed') {
+        this.p2pFailed = true;
+        this._setMsg('P2P 连接失败，切换中转…');
+        this._setMediaState('connecting');
+        this._abortP2P();
+        this._fallbackWhep();
+      }
+    };
+    try {
+      this._setMsg('P2P 协商中…');
+      await pc.setRemoteDescription({ type: 'offer', sdp: p.sdp });
+      if (this.p2pPc !== pc) return;
+      this._flushP2PCands(pc);
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      await this._waitIce(pc, 2000);
+      if (this.p2pPc !== pc) return;
+      this.ws.send('p2p.answer', {
+        app: this.sub.app,
+        stream: this.sub.stream,
+        sdp: pc.localDescription.sdp,
+      });
+      this.pc = pc;
+      this._startStats();
+      this._startDraw();
+    } catch (e) {
+      if (this.p2pPc === pc) {
+        this.p2pFailed = true;
+        this._setMsg('P2P 协商失败，切换中转…');
+        this._abortP2P();
+        this._fallbackWhep();
+      }
+    }
+  }
+
   async _startWhep() {
-    if (!this.sub || !this.sub.whepUrl || this.whepStarting || this.pc) return;
+    if (!this.sub || !this.sub.whepUrl || this.whepStarting || this.pc || this.p2pPc) return;
     this.whepStarting = true;
     let pc = null;
     try {
@@ -316,21 +538,44 @@ export class LivePlayer {
       const prev = this.sub.state;
       this.sub.state = p.state;
       if (p.state === 'pushing') {
-        if (prev !== 'pushing' && !this.pc) {
+        if (prev !== 'pushing' && !this.pc && !this.p2pPc) {
           this.whepRetries = 0;
           this._setMsg('');
-          this._startWhep();
+          this._startPlayback();
         }
       } else if (p.state === 'stopped' || p.state === 'idle' || p.state === 'stopping') {
+        this._abortP2P();
         this._abortWhep();
+        this.p2pFailed = false;
         this._setMsg(p.error ? `流已停止（${p.error}）` : '流已停止');
         this._setMediaState('idle');
       }
       return;
     }
+    if (msg.type === 'p2p.offer' && this.sub &&
+        (!p.app || p.app === this.sub.app) && (!p.stream || p.stream === this.sub.stream)) {
+      this._handleP2POffer(p);
+      return;
+    }
+    if (msg.type === 'p2p.candidate' && this.p2pPc && this.p2pPeer &&
+        (!p.from || p.from === this.p2pPeer)) {
+      this._addRemoteCandidates(p.candidate);
+      return;
+    }
+    if (msg.type === 'p2p.closed' && this.sub &&
+        (!p.stream || p.stream === this.sub.stream) &&
+        (!p.from || !this.p2pPeer || p.from === this.p2pPeer)) {
+      this.p2pFailed = true;
+      this._abortP2P();
+      this._setMsg('P2P 已关闭，切换中转…');
+      this._fallbackWhep();
+      return;
+    }
     if (msg.type === 'ai.detect' && this.sub && p.app === this.sub.app && p.stream === this.sub.stream) {
       if (!this.aiOn) return;
-      this.det = { w: p.w || 0, h: p.h || 0, objs: p.objs || [], ts: performance.now() };
+      const objs = p.objs || [];
+      this.det = { w: p.w || 0, h: p.h || 0, objs, ts: performance.now() };
+      this.onDetect(objs.length);
     }
   }
 

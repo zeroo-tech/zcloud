@@ -1,347 +1,248 @@
 <!doctype html>
 <html lang="zh-CN">
 <head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#0B0D10">
-  <title>zcloud · 智能家庭摄像头</title>
-  <link rel="stylesheet" href="/style.css">
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#eef5fc" />
+  <title>zcloud · 智能看护</title>
+  <link rel="stylesheet" href="/style.css" />
   <!-- hls.js 1.5.20（Apache-2.0，本地 vendor，仅回放使用） -->
   <script src="/vendor/hls.min.js"></script>
 </head>
 <body>
-
-<!-- 图标 sprite（本地内联，无外部 CDN） -->
-<svg xmlns="http://www.w3.org/2000/svg" style="display:none">
-  <symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
-  <symbol id="i-chevron-up" viewBox="0 0 24 24"><path d="m18 15-6-6-6 6"/></symbol>
-  <symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
-  <symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
-  <symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
-  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
-  <symbol id="i-pip" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><rect x="12" y="12" width="8" height="6" rx="1"/></symbol>
-  <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
-  <symbol id="i-scan-eye" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></symbol>
-  <symbol id="i-move" viewBox="0 0 24 24"><path d="M5 9l-3 3 3 3M9 5l3-3 3 3M15 19l-3 3-3-3M19 9l3 3-3 3M2 12h20M12 2v20"/></symbol>
-  <symbol id="i-crosshair" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M22 12h-4M6 12H2M12 6V2M12 22v-4"/></symbol>
-  <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></symbol>
-  <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M8 11h6"/></symbol>
-  <symbol id="i-volume-2" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
-  <symbol id="i-volume-x" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4V5zM22 9l-6 6M16 9l6 6"/></symbol>
-  <symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
-  <symbol id="i-video" viewBox="0 0 24 24"><path d="m22 8-6 4 6 4V8z"/><rect x="2" y="6" width="14" height="12" rx="2"/></symbol>
-  <symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3zM19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
-  <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
-  <symbol id="i-maximize" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
-  <symbol id="i-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></symbol>
-  <symbol id="i-wifi-off" viewBox="0 0 24 24"><path d="M2 2l20 20M8.5 16.5a5 5 0 0 1 7 0M5 12.55a10.94 10.94 0 0 1 5.17-2.39M10.71 5.05A16 16 0 0 1 22.58 9M1.42 9a15.91 15.91 0 0 1 4.7-2.88M16.72 11.06a10.94 10.94 0 0 1 1.71 1.49M12 20h.01"/></symbol>
-  <symbol id="i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6M12 19h8"/></symbol>
-  <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9V3z"/></symbol>
-  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></symbol>
-  <symbol id="i-radio" viewBox="0 0 24 24"><circle cx="12" cy="12" r="2"/><path d="M16.24 7.76a6 6 0 0 1 0 8.49M7.76 16.24a6 6 0 0 1 0-8.49M19.07 4.93a10 10 0 0 1 0 14.14M4.93 19.07a10 10 0 0 1 0-14.14"/></symbol>
-  <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 15-6.7L21 8M21 3v5h-5M21 12a9 9 0 0 1-15 6.7L3 16M3 21v-5h5"/></symbol>
-  <symbol id="i-key" viewBox="0 0 24 24"><circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6M15.5 7.5l3 3L22 7l-3-3"/></symbol>
-  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/></symbol>
-  <symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
-</svg>
-
-<!-- ==================== 顶部导航栏 ==================== -->
-<header class="topbar">
-  <div class="top-left">
-    <div class="brand">
-      <span class="brand-dot"></span>
-      <span class="brand-name">zcloud</span>
-    </div>
-
-    <!-- 设备选择器 -->
-    <div class="pop-wrap">
-      <button id="deviceBtn" class="device-btn" type="button">
-        <span id="deviceDot" class="dev-dot offline"></span>
-        <span id="deviceName" class="device-name">未连接</span>
-        <svg class="icon icon-sm"><use href="#i-chevron-down"/></svg>
-      </button>
-      <div id="deviceMenu" class="menu-panel hidden"></div>
-    </div>
-
-    <!-- 状态胶囊 + 网络诊断浮层 -->
-    <div class="pop-wrap">
-      <button id="statusPillBtn" class="status-pill off" type="button" title="点击查看网络诊断">
-        <span id="statusPillDot" class="pill-dot"></span>
-        <span id="statusPillText">未连接</span>
-      </button>
-      <div id="diagPopover" class="diag-pop hidden">
-        <div class="diag-head">
-          <span class="diag-title"><svg class="icon icon-xs teal"><use href="#i-activity"/></svg>网络与连接诊断</span>
-          <button id="closeDiagBtn" class="icon-btn" type="button"><svg class="icon icon-xs"><use href="#i-x"/></svg></button>
+  <main class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7">
+            <path d="M4 9.5 12 4l8 5.5v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" />
+            <circle cx="12" cy="13" r="3" />
+          </svg>
         </div>
-        <div class="diag-rows">
-          <div class="diag-row"><span>传输方式</span><span id="diagTransport">WebRTC</span></div>
-          <div class="diag-row"><span>信令状态</span><span id="diagSignal">未连接</span></div>
-          <div class="diag-row"><span>实时码率</span><span id="diagBitrate">--</span></div>
-          <div class="diag-row"><span>帧率 / 分辨率</span><span id="diagRes">--</span></div>
-          <div class="diag-row"><span>端到端延迟</span><span id="diagRtt" class="teal">--</span></div>
-        </div>
-        <p class="diag-tip">仅在排查卡顿或弱网时查看，平时无需关注。</p>
+        <h1>zcloud</h1>
       </div>
-    </div>
-  </div>
-
-  <div class="top-right">
-    <!-- 画质切换 -->
-    <div class="quality-switch" id="qualitySwitch">
-      <button data-quality="sub" class="quality-btn" type="button">流畅</button>
-      <button data-quality="main" class="quality-btn active" type="button">高清</button>
-    </div>
-    <!-- 画中画 -->
-    <button id="pipBtn" class="icon-btn hide-sm" title="画中画" type="button">
-      <svg class="icon"><use href="#i-pip"/></svg>
-    </button>
-    <!-- 设置与诊断 -->
-    <button id="settingsBtn" class="icon-btn" title="设置与诊断" type="button">
-      <svg class="icon"><use href="#i-settings"/></svg>
-    </button>
-  </div>
-</header>
-
-<!-- ==================== 主工作区 ==================== -->
-<main id="mainStage" class="stage-wrap">
-
-  <div id="videoShell" class="video-shell">
-    <!-- 直播视频 -->
-    <video id="liveVideo" class="video-el" playsinline autoplay muted></video>
-    <!-- 回放视频 -->
-    <video id="pbVideo" class="video-el hidden" playsinline></video>
-    <!-- AI 检测框叠加 -->
-    <canvas id="aiCanvas" class="ai-canvas"></canvas>
-
-    <!-- 截图闪光 -->
-    <div id="shutterFlash" class="shutter-flash"></div>
-
-    <!-- 回放顶部指示 -->
-    <div id="playbackBanner" class="playback-banner hidden">
-      <span class="pb-banner-text">
-        <span class="pulse-dot amber"></span>
-        正在回放 · <span id="playbackBannerTime" class="mono">--:--:--</span>
-      </span>
-      <button id="backToLiveBtn" class="mini-btn" type="button">
-        <svg class="icon icon-xs teal"><use href="#i-radio"/></svg>
-        返回直播
-      </button>
-    </div>
-
-    <!-- 左上角时间戳 + 录屏指示 -->
-    <div class="live-clock">
-      <span id="liveTimestamp" class="mono">--</span>
-      <span id="recIndicator" class="rec-indicator hidden">
-        <span class="rec-dot"></span>
-        <span id="recTimer" class="mono">00:00</span>
-      </span>
-    </div>
-
-    <!-- 右上角 AI 框开关 -->
-    <div class="video-top-right">
-      <button id="aiBoxToggle" class="pill-btn on" type="button">
-        <svg class="icon icon-xs"><use href="#i-scan-eye"/></svg>
-        <span>AI框</span>
-        <span id="aiBoxStateDot" class="pill-state-dot on"></span>
-      </button>
-    </div>
-
-    <!-- 左下角云台 -->
-    <div class="ptz-wrap">
-      <div id="ptzPanel" class="ptz-panel hidden">
-        <div class="ptz-head">
-          <span>云台控制</span>
-          <button id="closePtzBtn" class="icon-btn" type="button"><svg class="icon icon-xs"><use href="#i-x"/></svg></button>
-        </div>
-        <div class="ptz-pad">
-          <button class="ptz-dir ptz-up" data-ptz="up" type="button" title="上"><svg class="icon"><use href="#i-chevron-up"/></svg></button>
-          <button class="ptz-dir ptz-down" data-ptz="down" type="button" title="下"><svg class="icon"><use href="#i-chevron-down"/></svg></button>
-          <button class="ptz-dir ptz-left" data-ptz="left" type="button" title="左"><svg class="icon"><use href="#i-chevron-left"/></svg></button>
-          <button class="ptz-dir ptz-right" data-ptz="right" type="button" title="右"><svg class="icon"><use href="#i-chevron-right"/></svg></button>
-          <button class="ptz-dir ptz-center" data-ptz="center" type="button" title="归位"><svg class="icon icon-sm"><use href="#i-crosshair"/></svg></button>
-        </div>
-        <div class="ptz-zoom">
-          <button class="ptz-zoom-btn" data-ptz="zoom-out" type="button"><svg class="icon icon-xs"><use href="#i-zoom-out"/></svg> 缩小</button>
-          <button class="ptz-zoom-btn" data-ptz="zoom-in" type="button"><svg class="icon icon-xs"><use href="#i-zoom-in"/></svg> 放大</button>
-        </div>
-        <div class="ptz-presets">
-          <button class="preset-btn" data-preset="1" type="button">门口</button>
-          <button class="preset-btn" data-preset="2" type="button">玄关</button>
-          <button class="preset-btn" data-preset="3" type="button">走廊</button>
-        </div>
+      <div id="globalState" class="connection-state" data-tone="idle" title="连接状态">
+        <span class="state-dot"></span>
+        <span id="globalStateText">未连接</span>
       </div>
-      <button id="ptzToggleBtn" class="round-btn ptz-toggle" title="云台控制" type="button">
-        <svg class="icon icon-sm"><use href="#i-move"/></svg>
-      </button>
-    </div>
+    </header>
 
-    <!-- 回放进度条 -->
-    <div id="playbackProgressBar" class="pb-progress hidden">
-      <button id="pbPlayPauseBtn" class="icon-btn" type="button"><svg class="icon icon-sm"><use href="#i-pause"/></svg></button>
-      <div class="pb-track" id="pbTrack"><div class="pb-fill" id="pbFill"></div></div>
-      <span id="pbTimeLabel" class="mono pb-time">00:00 / 00:00</span>
-    </div>
-
-    <!-- 状态/错误提示 -->
-    <div id="stageMsg" class="stage-msg hidden"></div>
-
-    <!-- 离线遮罩 -->
-    <div id="offlineOverlay" class="offline-overlay hidden">
-      <div class="offline-icon"><svg class="icon"><use href="#i-wifi-off"/></svg></div>
-      <div class="offline-title">设备已离线</div>
-      <div class="offline-sub">请检查摄像头电源或家庭 Wi-Fi 连接状态</div>
-      <button id="retryConnectBtn" class="btn-primary" type="button">重新连接</button>
-    </div>
-  </div>
-
-  <!-- 底部悬浮控制栏 -->
-  <div class="bottom-bar-wrap">
-    <div class="bottom-bar">
-      <div class="bar-group">
-        <button id="muteBtn" class="icon-btn bar-btn" title="声音开关" type="button">
-          <svg class="icon"><use href="#i-volume-x"/></svg>
-        </button>
-        <button id="snapshotBtn" class="icon-btn bar-btn" title="截图" type="button">
-          <svg class="icon"><use href="#i-camera"/></svg>
-        </button>
-        <button id="recordBtn" class="icon-btn bar-btn" title="本地录屏" type="button">
-          <svg class="icon"><use href="#i-video"/></svg>
-        </button>
-      </div>
-
-      <button id="talkBtn" class="talk-btn" type="button">
-        <svg class="icon icon-sm"><use href="#i-mic"/></svg>
-        <span id="talkBtnLabel">按住对讲</span>
-      </button>
-
-      <div class="bar-group">
-        <button id="playbackDrawerBtn" class="text-btn" title="录像回放" type="button">
-          <svg class="icon icon-sm"><use href="#i-history"/></svg>
-          <span class="hide-sm">回放</span>
-        </button>
-        <button id="fullscreenBtn" class="icon-btn bar-btn" title="全屏" type="button">
-          <svg class="icon icon-sm"><use href="#i-maximize"/></svg>
-        </button>
-      </div>
-    </div>
-  </div>
-</main>
-
-<!-- ==================== 侧边/底部抽屉 ==================== -->
-<aside id="sideDrawer" class="drawer">
-  <div class="drawer-head">
-    <div class="drawer-title">
-      <svg class="icon icon-sm teal"><use href="#i-history"/></svg>
-      <h2 id="drawerTitle">录像回放</h2>
-    </div>
-    <button id="closeDrawerBtn" class="icon-btn" type="button"><svg class="icon icon-sm"><use href="#i-x"/></svg></button>
-  </div>
-
-  <!-- 回放视图 -->
-  <div id="drawerPlaybackContent" class="drawer-body">
-    <div class="date-switch">
-      <button id="prevDayBtn" class="icon-btn" type="button"><svg class="icon icon-sm"><use href="#i-chevron-left"/></svg></button>
-      <div class="date-label">
-        <svg class="icon icon-xs teal"><use href="#i-calendar"/></svg>
-        <span id="currentDateLabel">今天</span>
-      </div>
-      <button id="nextDayBtn" class="icon-btn" type="button"><svg class="icon icon-sm"><use href="#i-chevron-right"/></svg></button>
-    </div>
-
-    <div class="timeline-card">
-      <div class="timeline-head">
-        <span>录像时间轴</span>
-        <div class="speed-group">
-          <button data-speed="1" class="speed-btn active" type="button">1x</button>
-          <button data-speed="2" class="speed-btn" type="button">2x</button>
-          <button data-speed="4" class="speed-btn" type="button">4x</button>
-        </div>
-      </div>
-      <div id="timelineBar" class="timeline-bar"></div>
-      <div class="timeline-ticks">
-        <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
-      </div>
-      <div id="pbInfo" class="timeline-info"></div>
-    </div>
-
-    <div id="clipList" class="clip-list"></div>
-    <div id="pbMsg" class="drawer-msg"></div>
-  </div>
-
-  <!-- 设置与诊断视图 -->
-  <div id="drawerSettingsContent" class="drawer-body hidden">
-    <section class="settings-sec">
-      <div class="sec-title">访问令牌</div>
-      <div class="card">
-        <div class="token-row">
-          <input id="tokenInput" type="password" placeholder="粘贴访问令牌（viewer token）" autocomplete="off">
-        </div>
-        <div class="row-gap">
-          <button id="tokenSave" class="btn-primary" type="button">保存并连接</button>
-          <button id="tokenClear" class="btn-ghost" type="button">清除</button>
-        </div>
-        <p class="hint">令牌只保存在本机浏览器 localStorage，不会上传到其它地方。</p>
-      </div>
-    </section>
-
-    <section class="settings-sec">
-      <div class="sec-title">AI 智能检测</div>
-      <div class="card list-card">
-        <label class="list-row">
-          <div><div class="row-title">人形检测</div><div class="row-sub">画面出现人影时推送提醒</div></div>
-          <input type="checkbox" class="sr-only ai-rule-input" data-rule="person" checked>
-          <span class="switch"><span class="switch-thumb"></span></span>
-        </label>
-        <label class="list-row">
-          <div><div class="row-title">移动侦测</div><div class="row-sub">识别画面区域变化</div></div>
-          <input type="checkbox" class="sr-only ai-rule-input" data-rule="motion" checked>
-          <span class="switch"><span class="switch-thumb"></span></span>
-        </label>
-        <label class="list-row">
-          <div><div class="row-title">人脸检测</div><div class="row-sub">抓拍清晰面部特征</div></div>
-          <input type="checkbox" class="sr-only ai-rule-input" data-rule="face">
-          <span class="switch"><span class="switch-thumb"></span></span>
-        </label>
-        <label class="list-row">
-          <div><div class="row-title">车辆检测</div><div class="row-sub">适用于门口或车库视角</div></div>
-          <input type="checkbox" class="sr-only ai-rule-input" data-rule="vehicle">
-          <span class="switch"><span class="switch-thumb"></span></span>
-        </label>
-      </div>
-      <p class="hint">规则开关经统一控制通道下发，设备端未实现时提示“设备不支持”。</p>
-    </section>
-
-    <section class="settings-sec">
-      <button id="toggleAdvancedDiag" class="diag-toggle" type="button">
-        <span><svg class="icon icon-xs"><use href="#i-terminal"/></svg> 高级诊断（工程师模式）</span>
-        <svg id="advDiagChevron" class="icon icon-sm chev"><use href="#i-chevron-down"/></svg>
-      </button>
-      <div id="advancedDiagPanel" class="adv-panel hidden">
-        <div class="adv-rows">
-          <div class="diag-row"><span>版本</span><span id="advVersion">--</span></div>
-          <div class="diag-row"><span>流路径</span><span id="advStreamPath" class="teal">--</span></div>
-          <div class="diag-row"><span>编解码</span><span id="advCodec">--</span></div>
-          <div class="diag-row"><span>媒体状态</span><span id="advMediaState">--</span></div>
-          <div class="diag-row"><span>信令</span><span id="advSignal">--</span></div>
-        </div>
-        <div class="adv-receipt">
-          <div class="receipt-head">
-            <span>控制回执日志</span>
-            <button id="clearReceiptBtn" class="link-btn" type="button">清空</button>
+    <section class="layout">
+      <article class="card viewer-card">
+        <div class="viewer-toolbar">
+          <div class="viewer-title">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <rect x="3.5" y="6" width="13.5" height="12" rx="2.5" />
+              <path d="m17 10 3.5-2v8L17 14z" />
+            </svg>
+            <span id="liveBadge" class="live-badge">LIVE</span>
+            <div class="mode-switch" role="tablist" aria-label="观看模式">
+              <button id="modeLive" class="mode-btn active" type="button" role="tab" aria-selected="true">实时</button>
+              <button id="modeReplay" class="mode-btn" type="button" role="tab" aria-selected="false">回放</button>
+            </div>
           </div>
-          <div id="receiptLog" class="receipt-log">
-            <div class="receipt-empty">等待控制指令…</div>
+          <div class="toolbar-actions">
+            <button id="talk" class="icon-btn" type="button" disabled data-tip="对讲" aria-label="对讲" title="对讲">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12 3a3.5 3.5 0 0 0-3.5 3.5v5a3.5 3.5 0 1 0 7 0v-5A3.5 3.5 0 0 0 12 3Z" />
+                <path d="M6.5 12.5a5.5 5.5 0 0 0 11 0M12 18v3" />
+              </svg>
+            </button>
+            <button id="fullscreen" class="icon-btn" type="button" data-tip="全屏" aria-label="全屏" title="全屏">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4" />
+              </svg>
+            </button>
           </div>
         </div>
-      </div>
+
+        <div id="replayBar" class="replay-bar hidden">
+          <label for="replayDay">日期</label>
+          <select id="replayDay"></select>
+          <span id="replayStatus" class="replay-status">选择日期后播放</span>
+        </div>
+
+        <div id="stage" class="stage">
+          <video id="v" autoplay playsinline muted></video>
+          <canvas id="c"></canvas>
+          <div id="emptyState" class="empty-state">
+            <svg class="empty-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5">
+              <path d="M4 7.5A2.5 2.5 0 0 1 6.5 5h7A2.5 2.5 0 0 1 16 7.5v9a2.5 2.5 0 0 1-2.5 2.5h-7A2.5 2.5 0 0 1 4 16.5z" />
+              <path d="m16 10 4-2v8l-4-2z" />
+            </svg>
+            <strong id="emptyTitle">等待连接</strong>
+          </div>
+        </div>
+
+        <div class="metrics">
+          <div class="metric" title="视频状态">
+            <i class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3.5" y="6" width="13.5" height="12" rx="2.5" />
+                <path d="m17 10 3.5-2v8L17 14z" />
+              </svg>
+            </i>
+            <span id="metricVideo" class="metric-value">未接收</span>
+          </div>
+          <div class="metric" title="画面尺寸">
+            <i class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <rect x="3" y="5" width="18" height="14" rx="2" />
+                <path d="M8 19v2M16 19v2M3 10h18" />
+              </svg>
+            </i>
+            <span id="metricSize" class="metric-value">—</span>
+          </div>
+          <div class="metric" title="检测目标">
+            <i class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <circle cx="12" cy="12" r="3" />
+                <path d="M12 3v3M12 18v3M3 12h3M18 12h3" />
+              </svg>
+            </i>
+            <span id="metricObjects" class="metric-value">0</span>
+          </div>
+          <div class="metric" title="码率">
+            <i class="metric-icon" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                <path d="M7 8h10M7 12h7M7 16h10" />
+                <rect x="4" y="4" width="16" height="16" rx="3" />
+              </svg>
+            </i>
+            <span id="metricData" class="metric-value">未连接</span>
+          </div>
+        </div>
+      </article>
+
+      <aside class="sidebar">
+        <section class="card panel connection-panel">
+          <p class="panel-label">控制</p>
+
+          <div id="tokenField" class="field" hidden>
+            <input id="tokenInput" type="password" placeholder="粘贴访问令牌（viewer token）" autocomplete="off" spellcheck="false" />
+          </div>
+          <p id="tokenHint" class="token-hint" hidden>填写 viewer token 后按回车保存</p>
+
+          <div class="action-grid">
+            <button id="go" class="tile-btn" type="button" aria-label="开始观看">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <circle cx="12" cy="12" r="8.5" />
+                <path d="m10 8.8 6 3.2-6 3.2z" fill="currentColor" stroke="none" />
+              </svg>
+              <span id="goLabel">观看</span>
+            </button>
+          </div>
+
+          <div class="quick-grid">
+            <button id="talkSide" class="quick-btn" type="button" disabled aria-label="对讲">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M12 3a3.5 3.5 0 0 0-3.5 3.5v5a3.5 3.5 0 1 0 7 0v-5A3.5 3.5 0 0 0 12 3Z" />
+                <path d="M6.5 12.5a5.5 5.5 0 0 0 11 0M12 18v3" />
+              </svg>
+              <span>对讲</span>
+            </button>
+            <button id="fullscreenSide" class="quick-btn" type="button" aria-label="全屏">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M8 4H4v4M16 4h4v4M8 20H4v-4M16 20h4v-4" />
+              </svg>
+              <span>全屏</span>
+            </button>
+            <button id="muteSide" class="quick-btn" type="button" aria-label="静音" title="静音远端声音">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M4 10v4h3.2L12 18V6L7.2 10H4Z" />
+                <path d="m16 10 4 4M20 10l-4 4" />
+              </svg>
+              <span>静音</span>
+            </button>
+          </div>
+
+          <div class="field" hidden>
+            <input id="room" value="" autocomplete="off" spellcheck="false" />
+          </div>
+          <div class="field" hidden>
+            <input id="wsUrl" value="" inputmode="url" autocomplete="url" spellcheck="false" />
+          </div>
+
+          <div class="panel-divider"></div>
+          <p class="panel-label">状态</p>
+          <div class="status-grid">
+            <div id="wsRow" class="status-tile" data-tone="idle" title="信令未连接">
+              <i class="status-glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <path d="M5 16.5a10 10 0 0 1 14 0M8 13a6 6 0 0 1 8 0M11 9.8a2 2 0 0 1 2 0" />
+                  <circle cx="12" cy="19" r="1" fill="currentColor" stroke="none" />
+                </svg>
+                <i id="wsDot" class="status-mark"></i>
+              </i>
+              <b>信令</b>
+              <span id="wsState" class="visually-hidden">未连接</span>
+            </div>
+            <div id="deviceRow" class="status-tile" data-tone="working" title="设备等待连接">
+              <i class="status-glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="4" y="6" width="13" height="12" rx="2.5" />
+                  <path d="m17 10 3-2v8l-3-2z" />
+                  <circle cx="10.5" cy="12" r="2.5" />
+                </svg>
+                <i id="deviceDot" class="status-mark"></i>
+              </i>
+              <b>设备</b>
+              <span id="deviceState" class="visually-hidden">等待连接</span>
+            </div>
+            <div id="iceRow" class="status-tile" data-tone="idle" title="ICE 未建立">
+              <i class="status-glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <circle cx="12" cy="12" r="8.5" />
+                  <path d="M3.8 12h16.4M12 3.5c2.2 2.3 3.2 5.1 3.2 8.5s-1 6.2-3.2 8.5C9.8 18.2 8.8 15.4 8.8 12S9.8 5.8 12 3.5Z" />
+                </svg>
+                <i id="iceDot" class="status-mark"></i>
+              </i>
+              <b>网络</b>
+              <span id="iceState" class="visually-hidden">未建立</span>
+            </div>
+            <div id="aiRow" class="status-tile" data-tone="idle" title="AI 未连接">
+              <i class="status-glyph" aria-hidden="true">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                  <rect x="5" y="5" width="14" height="14" rx="3" />
+                  <path d="M9 9v6M9 12h3M15 9v6M3 9h2M3 15h2M19 9h2M19 15h2M9 3v2M15 3v2M9 19v2M15 19v2" />
+                </svg>
+                <i id="aiDot" class="status-mark"></i>
+              </i>
+              <b>AI</b>
+              <span id="aiState" class="visually-hidden">未连接</span>
+            </div>
+          </div>
+        </section>
+      </aside>
+
+      <section class="card log-card">
+        <div class="log-header">
+          <h2>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+              <path d="M7 7h10M7 12h7M7 17h10" />
+              <rect x="4" y="4" width="16" height="16" rx="3" />
+            </svg>
+            日志
+          </h2>
+          <div class="log-actions">
+            <button id="copyLog" class="icon-btn" type="button" data-tip="复制" aria-label="复制日志" title="复制">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <rect x="8" y="8" width="11" height="11" rx="2" />
+                <path d="M5 14V6a2 2 0 0 1 2-2h8" />
+              </svg>
+            </button>
+            <button id="clearLog" class="icon-btn" type="button" data-tip="清空" aria-label="清空日志" title="清空">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+                <path d="M5 7h14M9 7V5h6v2M8 7l1 12h6l1-12" />
+              </svg>
+            </button>
+          </div>
+        </div>
+        <div id="log" role="log" aria-live="polite"></div>
+      </section>
     </section>
-  </div>
-</aside>
+  </main>
 
-<!-- Toast 容器 -->
-<div id="toastContainer" class="toast-container"></div>
-
-<script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/app.js"></script>
 </body>
 </html>
