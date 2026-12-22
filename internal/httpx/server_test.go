@@ -358,6 +358,13 @@ func TestScopedWhepTicket(t *testing.T) {
 		t.Fatalf("scoped ticket on whep: got %d, want 200", rec.Code)
 	}
 
+	// 资源路径（WHEP 会话 DELETE）带 app/stream 查询参数放行（页面停播时用）。
+	rec = do(env.handler, http.MethodDelete,
+		"/index/api/whep/whep1?app=live&stream=main", ticket)
+	if rec.Code == http.StatusUnauthorized {
+		t.Fatalf("scoped ticket on whep delete with app/stream: got 401, want passthrough")
+	}
+
 	// 同一票据换 stream 访问 → 401。
 	rec = do(env.handler, http.MethodPost, "/index/api/whep?app=live&stream=sub", ticket)
 	if rec.Code != http.StatusUnauthorized {
