@@ -723,8 +723,6 @@ export class LivePlayer {
     const ox = (pw - dw) / 2;
     const oy = (ph - dh) / 2;
     ctx.lineWidth = Math.max(2, dpr * 1.5);
-    ctx.font = `${12 * dpr}px sans-serif`;
-    ctx.textBaseline = 'top';
     for (const o of det.objs) {
       const cls = o.cls | 0;
       const color = CLS_COLORS[cls % CLS_COLORS.length];
@@ -734,12 +732,6 @@ export class LivePlayer {
       const h = o.bh * dh;
       ctx.strokeStyle = color;
       ctx.strokeRect(x, y, w, h);
-      const label = `#${cls} ${(o.s != null ? o.s : 0).toFixed(2)}`;
-      const tw = ctx.measureText(label).width + 6 * dpr;
-      ctx.fillStyle = color;
-      ctx.fillRect(x, Math.max(0, y - 14 * dpr), tw, 14 * dpr);
-      ctx.fillStyle = '#000';
-      ctx.fillText(label, x + 3 * dpr, Math.max(0, y - 14 * dpr) + 1 * dpr);
     }
   }
 
