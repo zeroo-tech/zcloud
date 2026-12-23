@@ -1,6 +1,6 @@
 // app.js：页面入口（与 ipc-mini 云端观看页同款布局与交互）。
 // 负责：访问令牌、信令连接（zsignal v1）、实时预览（WHEP + AI 检测框叠加）、
-// 回放（日期下拉 + HLS 连续播放）、对讲通道、全屏/静音/日志面板与状态指标。
+// 回放（日期下拉 + HLS 连续播放）、对讲通道、静音/日志面板与状态指标。
 
 import { api, getToken, setToken, clearToken } from './api.js';
 import { SignalClient } from './ws.js';
@@ -332,19 +332,14 @@ const control = new ControlClient({
 function updateTalkButtons() {
   const canTalk = state.viewMode === 'live' && state.connectedIntent &&
     state.wsState === 'connected' && !!currentStream();
-  $('talk').disabled = !canTalk;
   $('talkSide').disabled = !canTalk;
   if (!canTalk && state.talkEnabled) setTalkUi(false);
 }
 
 function setTalkUi(enabled) {
   state.talkEnabled = enabled;
-  $('talk').classList.toggle('active', enabled);
   $('talkSide').classList.toggle('active', enabled);
   const label = enabled ? '结束对讲' : '对讲';
-  $('talk').setAttribute('aria-label', label);
-  $('talk').dataset.tip = label;
-  $('talk').title = label;
   $('talkSide').setAttribute('aria-label', label);
 }
 
@@ -370,7 +365,7 @@ async function toggleTalk() {
   }
 }
 
-// ── 静音 / 全屏 ───────────────────────────────────────────────────────────
+// ── 静音 ──────────────────────────────────────────────────────────────────
 
 function setMuteUi(muted) {
   state.audioMuted = muted;
@@ -380,17 +375,6 @@ function setMuteUi(muted) {
     $('v').muted = true;
   } else {
     $('v').muted = muted;
-  }
-}
-
-function requestFullscreen() {
-  const target = $('stage');
-  const request = target.requestFullscreen || target.webkitRequestFullscreen;
-  if (request) {
-    const result = request.call(target);
-    result?.catch?.((error) => log('warn', '无法进入全屏：', error));
-  } else {
-    log('warn', '当前浏览器不支持全屏');
   }
 }
 
@@ -423,7 +407,6 @@ function updateButton() {
   const replay = state.viewMode === 'replay';
   const disconnect = state.connectedIntent && !replay;
   go.classList.toggle('disconnect', disconnect);
-  $('talk').hidden = replay;
   $('talkSide').hidden = replay;
   $('talkSide').disabled = replay || !state.connectedIntent;
   if (replay) {
@@ -630,7 +613,6 @@ function setupControls() {
   $('modeLive').addEventListener('click', () => setViewMode('live'));
   $('modeReplay').addEventListener('click', () => setViewMode('replay'));
 
-  $('talk').addEventListener('click', toggleTalk);
   $('talkSide').addEventListener('click', toggleTalk);
 
   $('muteSide').addEventListener('click', () => {
@@ -638,8 +620,6 @@ function setupControls() {
     log('info', state.audioMuted ? '已静音' : '已取消静音');
   });
 
-  $('fullscreen').addEventListener('click', requestFullscreen);
-  $('fullscreenSide').addEventListener('click', requestFullscreen);
 
   $('clearLog').addEventListener('click', () => {
     logRecords = [];
