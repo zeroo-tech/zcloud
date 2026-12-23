@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zeroo-tech/zcloud/internal/config"
 )
 
 // Client 访问媒体引擎本地 HTTP API（仅回环）。
@@ -22,9 +24,10 @@ type Client struct {
 	hc     *http.Client
 }
 
-// NewClient 以 addr（如 127.0.0.1:18090）构造本地客户端。
+// NewClient 以 addr（如 0.0.0.0:8080）构造本地客户端；通配监听地址自动归一为 127.0.0.1。
 // secret 对应 zcloud.toml 的 media.api_secret（为空表示引擎未开 secret）。
 func NewClient(addr, secret string) *Client {
+	addr = config.DialAddr(addr)
 	if !strings.HasPrefix(addr, "http://") && !strings.HasPrefix(addr, "https://") {
 		addr = "http://" + addr
 	}

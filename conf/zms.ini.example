@@ -24,7 +24,7 @@ poller_threads = 4
 [ports]
 rtsp = 0
 rtmp = 0
-http = 18090
+http = 8080
 
 [api]
 secret =
@@ -62,7 +62,7 @@ bind = 0.0.0.0
 port = 3478
 external_ip = 1.2.3.4
 relay_port_min = 51000
-relay_port_max = 51200
+relay_port_max = 51999
 realm = zeroo
 secret = <zcloud 自动生成>
 users = <可选：静态账号 user:pass>

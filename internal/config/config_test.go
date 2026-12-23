@@ -9,7 +9,7 @@ import (
 
 const minimalTOML = `
 [server]
-listen = ":8089"
+listen = "0.0.0.0:80"
 public_url = "https://cam.example.com"
 
 [auth]
@@ -41,7 +41,7 @@ func TestLoadAppliesDefaults(t *testing.T) {
 	if cfg.Signaling.Path != "/ws" || cfg.Signaling.HeartbeatSec != 15 {
 		t.Fatalf("signaling defaults not applied: %+v", cfg.Signaling)
 	}
-	if !cfg.Media.Enabled || cfg.Media.HTTPAddr != "127.0.0.1:18090" {
+	if !cfg.Media.Enabled || cfg.Media.HTTPAddr != "0.0.0.0:8080" {
 		t.Fatalf("media defaults not applied: %+v", cfg.Media)
 	}
 	if !cfg.Media.Turn.Enable || cfg.Media.Turn.Port != 3478 {
@@ -74,5 +74,20 @@ func TestValidateRejectsBadFormat(t *testing.T) {
 	_, err := Load(writeTemp(t, bad))
 	if err == nil || !strings.Contains(err.Error(), "default_format") {
 		t.Fatalf("expected default_format error, got %v", err)
+	}
+}
+
+func TestDialAddrNormalizesWildcard(t *testing.T) {
+	cases := map[string]string{
+		"0.0.0.0:8080":   "127.0.0.1:8080",
+		":8080":          "127.0.0.1:8080",
+		"[::]:8080":      "127.0.0.1:8080",
+		"127.0.0.1:8080": "127.0.0.1:8080",
+		"10.0.0.5:8080":  "10.0.0.5:8080",
+	}
+	for in, want := range cases {
+		if got := DialAddr(in); got != want {
+			t.Errorf("DialAddr(%q) = %q, want %q", in, got, want)
+		}
 	}
 }

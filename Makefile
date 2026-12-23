@@ -1,6 +1,7 @@
 # zcloud 构建入口（详见 docs/design.md §5）
 #
 #   make build        编译 Go + 组装 dist/zcloud-<ver>/（自动收集外部媒体产物）
+#                     交叉编译：make build GOOS=linux GOARCH=arm64
 #   make build-media  单独收集 zeroo-media-fusion 产物到 dist/zcloud-<ver>/media
 #   make package      打 dist/zcloud-<ver>.tar.gz（不含真实配置）
 #   make deploy       上传并远端切换（HOST=root@<server> make deploy）
@@ -16,7 +17,7 @@ GO ?= go
 all: build
 
 build:
-	VERSION=$(VERSION) scripts/build.sh
+	GOOS=$(GOOS) GOARCH=$(GOARCH) VERSION=$(VERSION) scripts/build.sh
 
 build-media:
 	scripts/build-media.sh $(abspath $(DIST_DIR))/media

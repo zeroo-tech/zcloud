@@ -10,6 +10,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 	"time"
@@ -29,9 +30,9 @@ type Config struct {
 
 // ServerConfig 对外 HTTP/HTTPS 服务配置。
 type ServerConfig struct {
-	// Listen 监听地址，例如 ":8089" 或 "0.0.0.0:8089"。
+	// Listen 监听地址，默认 "0.0.0.0:80"（裸跑直连）；上 Nginx 后改 "0.0.0.0:8081"。
 	Listen string `toml:"listen"`
-	// PublicURL 对外访问基地址（例如 https://cam.example.com 或 http://1.2.3.4:8089）。
+	// PublicURL 对外访问基地址（例如 https://cam.example.com 或 http://1.2.3.4）。
 	// 用于拼 whip/whep 地址；留空则按 WS 握手请求的 Host 推导（适合单机直连）。
 	PublicURL string `toml:"public_url"`
 	// TLSCert/TLSKey 非空时直接由 Go 提供 TLS（也可交给前置 nginx 反代，二者择一）。
@@ -85,7 +86,8 @@ type MediaConfig struct {
 	// 为空时使用内建模板。模板里 `{{key}}` 占位符会被配置值替换。
 	Template string `toml:"template"`
 	LogFile  string `toml:"log_file"`
-	// HTTPAddr 子进程 HTTP 监听地址（仅回环），同时是 Go 反代目标。
+	// HTTPAddr 子进程 HTTP 监听地址（默认 0.0.0.0:8080），同时是 Go 反代目标；
+	// 监听 0.0.0.0 时内部连接自动归一为 127.0.0.1（见 DialAddr）。
 	HTTPAddr string `toml:"http_addr"`
 	// APISecret 写入媒体引擎 [api] secret；留空则只允许回环访问（默认安全）。
 	// 注意：设备 WHIP 推流用的网关凭据由 auth.secret 派生（auth.DeriveMediaToken），
@@ -152,7 +154,7 @@ type RecordConfig struct {
 func Default() Config {
 	return Config{
 		Server: ServerConfig{
-			Listen: ":8089",
+			Listen: "0.0.0.0:80",
 			WebDir: "./web",
 		},
 		Log: LogConfig{
@@ -176,7 +178,7 @@ func Default() Config {
 			Bin:           "./media/bin/zmedia-fusion",
 			Config:        "./conf/runtime_zms.ini",
 			LogFile:       "./logs/zmedia-fusion.log",
-			HTTPAddr:      "127.0.0.1:18090",
+			HTTPAddr:      "0.0.0.0:8080",
 			RTSPPort:      0,
 			RTMPPort:      0,
 			PollerThreads: 4,
@@ -191,7 +193,7 @@ func Default() Config {
 				Enable:              true,
 				Port:                3478,
 				RelayPortMin:        51000,
-				RelayPortMax:        51200,
+				RelayPortMax:        51999,
 				Realm:               "zeroo",
 				MaxAllocations:      64,
 				MaxAllocationsPerIP: 32,
@@ -336,4 +338,18 @@ func (c *Config) MediaPublicIP() string {
 		return h
 	}
 	return "127.0.0.1"
+}
+
+// DialAddr 把配置中的监听地址归一为可连接的目标地址：
+// 监听通配地址（0.0.0.0 / [::] / 空 host）在部分平台不可直接连接，统一回退 127.0.0.1。
+func DialAddr(addr string) string {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return addr
+	}
+	switch host {
+	case "", "0.0.0.0", "::":
+		return net.JoinHostPort("127.0.0.1", port)
+	}
+	return addr
 }

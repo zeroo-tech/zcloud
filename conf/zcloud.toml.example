@@ -8,9 +8,9 @@
 
 [server]
 # 对外唯一 TCP 端口：页面 + 信令 WS + REST API + 媒体 API 反代
-listen = ":8089"
+listen = "0.0.0.0:80"
 # 对外访问基地址（拼 WHIP/WHEP URL 用），例如：
-#   单机直连:  "http://1.2.3.4:8089"
+#   单机直连:  "http://1.2.3.4"
 #   域名 HTTPS: "https://cam.example.com"
 # 留空则按设备/页面握手时的 Host 推导（仅适合单机直连）。
 public_url = ""
@@ -49,8 +49,8 @@ bin = "./media/bin/zmedia-fusion"
 # 生成的运行时 ini 路径（启动时覆盖写入）
 config = "./conf/runtime_zms.ini"
 log_file = "./logs/zmedia-fusion.log"
-# 媒体引擎 HTTP 监听（仅回环）与 Go 反代目标
-http_addr = "127.0.0.1:18090"
+# 媒体引擎 HTTP 监听（默认 0.0.0.0:8080，内部连接自动走 127.0.0.1）与 Go 反代目标
+http_addr = "0.0.0.0:8080"
 # 媒体 API 内部密钥（写入引擎 [api] secret，zcloud 调引擎与反代时自动携带）。
 # 留空=媒体 API 只允许本机访问（推荐，反代层负责鉴权）。
 # 注：设备 WHIP 推流凭据由 auth.secret 派生并经 stream.start 下发，与此无关。

@@ -4,10 +4,48 @@ zeroo 云端一体服务：**Go 信令（zsignal v1）** + **内嵌媒体引擎�
 
 完整设计见 zdesign 文档仓库：[`zcloud/01-平台设计.md`](../zdesign/zcloud/01-平台设计.md)（信令协议、ABI、安全基线等同仓 `contracts/`、`security/`）。
 
+## 编译（Windows / Linux / ARM）
+
+zcloud 由 Go 二进制（无 CGO）+ 静态页面 + 同平台的 zmedia-fusion 媒体产物组成。媒体引擎与宿主机同 OS/架构，先编媒体引擎再编 zcloud。
+
+### Linux x64（生产/开发）
+
+```bash
+# 1) 构建媒体引擎（产物在 ../zmedia-fusion/build/linux-cloud/bin）
+cd ../zmedia-fusion
+cmake -S . -B build/linux-cloud -DCMAKE_BUILD_TYPE=Release -DZN_ENABLE_TLS=ON -DZMS_ENABLE_WEBRTC=ON
+cmake --build build/linux-cloud -j"$(nproc)"
+cd ../zcloud
+
+# 2) 组装发布目录 dist/zcloud-<ver>/（自动收集媒体产物、页面、配置模板）
+make build
+```
+
+### Linux arm64（云主机/边缘服务器）
+
+```bash
+cd ../zmedia-fusion && cmake --preset linux-arm64 && cmake --build --preset linux-arm64
+cd ../zcloud
+CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o dist/zcloud-linux-arm64/bin/zcloud ./cmd/zcloud
+# 页面/配置按 scripts/build.sh 同样拷贝；媒体产物用 MF_DIST 指向 arm64 构建目录
+```
+
+### Windows（开发调试）
+
+```powershell
+# 1) 用 VS 构建 zmedia-fusion（见 ../zmedia-fusion/README.md），得到 build\windows-x64\bin\Release\zmedia-fusion.exe
+# 2) 构建 zcloud
+$env:CGO_ENABLED="0"
+go build -trimpath -ldflags "-s -w" -o dist\zcloud-win\bin\zcloud.exe ./cmd/zcloud
+# 3) 手动拷贝 web/、conf/，conf/zcloud.toml 中 media.bin 指向 zmedia-fusion.exe，media.http_addr 默认 0.0.0.0:8080
+```
+
+Windows 下也可在 WSL2 中直接使用 Linux 命令；生产部署（systemd、`make deploy`）按 Linux 走。
+
 ## 快速开始
 
 ```bash
-# 1) 构建发布目录 dist/zcloud-<ver>/（自动从 ../zmedia-fusion 收集媒体产物）
+# 1) 构建发布目录 dist/zcloud-<ver>/（先按上节准备媒体引擎）
 make build
 
 # 2) 本地试跑
@@ -20,7 +58,7 @@ cp conf/zcloud.toml.example conf/zcloud.toml   # 修改 auth.secret、server.pub
 ./bin/zcloud token -c conf/zcloud.toml --role device --sub door-1 --ttl never
 ```
 
-浏览器打开 `http://<host>:8089/`，粘贴 token 即可看到设备流列表、实时预览、录像回放与设备控制面板。
+浏览器打开 `http://<host>/`（直连默认监听 `0.0.0.0:80`；上 Nginx 后走 HTTPS 443），粘贴 token 即可看到设备流列表、实时预览、录像回放与设备控制面板。
 
 ## 部署
 
@@ -29,7 +67,7 @@ make package                                   # 打 dist/zcloud-<ver>.tar.gz（
 HOST=root@<server> make deploy                 # 上传 → /opt/zcloud 切换 → 健康检查 → 失败回滚
 ```
 
-远端目录 `/opt/zcloud/`，systemd unit 见 `deploy/zcloud.service`。端口/防火墙：TCP 8089；UDP 3478、50000–51200。
+远端目录 `/opt/zcloud/`，systemd unit 见 `deploy/zcloud.service`。端口规划以 `zdesign/03-端口与配置规范.md` 为准：默认 HTTP 80（或 Nginx 443）、媒体引擎内部 8080、UDP 3478 + 50000–50999 + 51000–51999。
 
 ## 目录
 

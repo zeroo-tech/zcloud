@@ -2,6 +2,7 @@
 # 组装发布目录 dist/zcloud-<version>/：Go 二进制 + 页面 + 配置模板 + 部署文件（+ 媒体产物）。
 # 环境变量：
 #   VERSION  版本号（默认 git describe / dev）
+#   GOOS/GOARCH  交叉编译目标（留空=当前平台），如 GOOS=linux GOARCH=arm64
 #   WITH_MEDIA=0  跳过媒体产物收集（默认自动：找到 zeroo-media-fusion 构建产物就收集）
 #   MF_DIR / MF_DIST  见 scripts/build-media.sh
 set -euo pipefail
@@ -15,10 +16,12 @@ DIST="$ROOT/dist/zcloud-$VERSION"
 rm -rf "$DIST"
 mkdir -p "$DIST"/{bin,web,conf,deploy}
 
-# 1) Go 二进制（静态链接，无 CGO 依赖）
+# 1) Go 二进制（静态链接，无 CGO 依赖；GOOS/GOARCH 透传用于交叉编译）
+BIN_EXT=""
+[ "${GOOS:-}" = "windows" ] && BIN_EXT=".exe"
 CGO_ENABLED=0 go build -trimpath \
   -ldflags "-s -w -X main.version=$VERSION" \
-  -o "$DIST/bin/zcloud" ./cmd/zcloud
+  -o "$DIST/bin/zcloud$BIN_EXT" ./cmd/zcloud
 
 # 2) 页面静态资源
 cp -a web/. "$DIST/web/"

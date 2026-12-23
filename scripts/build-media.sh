@@ -3,7 +3,7 @@
 # zmedia-fusion 源码/二进制都不进 zcloud 仓库，本脚本只做外部收集：
 #   - MF_DIST：预编译产物目录（其下含 bin/ 或直接是 bin 目录内容）
 #   - MF_DIR ：zmedia-fusion 仓库路径（默认 ../zmedia-fusion），
-#              取 build/linux-cloud/bin
+#              取 build/linux-x64/bin（cmake --build --preset linux-x64 产物）
 # 输出布局（zmedia-fusion 按 <exe>/modules 加载模块，LD_LIBRARY_PATH 指向同目录）：
 #   <dest>/bin/zmedia-fusion
 #   <dest>/bin/libzms.so libznet.so libzbase.so
@@ -21,13 +21,13 @@ resolve_src_bin() {
     if [ -d "$MF_DIST/bin" ]; then echo "$MF_DIST/bin"; else echo "$MF_DIST"; fi
     return
   fi
-  echo "$MF_DIR/build/linux-cloud/bin"
+  echo "$MF_DIR/build/linux-x64/bin"
 }
 
 SRC="$(resolve_src_bin)"
 if [ ! -x "$SRC/zmedia-fusion" ]; then
   echo "[build-media] 未找到 $SRC/zmedia-fusion" >&2
-  echo "[build-media] 请先构建 zmedia-fusion（cmake --build build/linux-cloud），或设置 MF_DIR / MF_DIST" >&2
+  echo "[build-media] 请先构建 zmedia-fusion（cd ../zmedia-fusion && cmake --build --preset linux-x64），或设置 MF_DIR / MF_DIST" >&2
   exit 1
 fi
 

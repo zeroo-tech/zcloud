@@ -13,7 +13,7 @@ PREV=/opt/zcloud.prev
 FAILED=/opt/zcloud.failed
 STAGING=/opt/zcloud.staging
 SERVICE=zcloud
-HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:8089/api/health}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:80/api/health}"
 
 if [ "$(id -u)" != "0" ]; then
   echo "[install] 需要 root 权限执行" >&2

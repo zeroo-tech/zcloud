@@ -59,7 +59,7 @@ func New(cfg *config.Config, hub *signaling.Hub, apiSrv *api.Server) *Server {
 }
 
 func (s *Server) newProxy() *httputil.ReverseProxy {
-	target := &url.URL{Scheme: "http", Host: s.cfg.Media.HTTPAddr}
+	target := &url.URL{Scheme: "http", Host: config.DialAddr(s.cfg.Media.HTTPAddr)}
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.SetURL(target)
