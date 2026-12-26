@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0a0b0e" />
-  <title>ZVision · zcloud 智能看护</title>
+  <title>ZVision · 智能看护</title>
   <link rel="stylesheet" href="/style.css" />
   <!-- hls.js 1.5.20（Apache-2.0，本地 vendor，仅回放使用） -->
   <script src="/vendor/hls.min.js"></script>
@@ -13,11 +13,23 @@
   <main class="app">
     <header class="topbar">
       <div class="brand">
-        <span class="wordmark" aria-hidden="true">
-          <span class="wm-z">Z</span>
-          <span class="wm-v">Vision<i></i></span>
-        </span>
-        <span class="brand-sub">zcloud · 智能看护</span>
+        <svg class="wordmark" viewBox="0 0 780 240" role="img" aria-label="ZVision">
+          <g fill="none" stroke="currentColor" stroke-width="25" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M30 30 H182 L14 215 H190" />
+            <path d="M221 30 L304 190 L388 30" />
+          </g>
+          <g fill="none" stroke="currentColor" stroke-width="19" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M413.5 106 V173" />
+            <path d="M507 106 H468.5 A17 17 0 0 0 468.5 140 H490.5 A17 17 0 0 1 490.5 174 H451" />
+            <path d="M545 106 V173" />
+            <circle cx="616" cy="140" r="34.5" />
+            <path d="M686.5 175 V135.75 A30.75 30.75 0 0 1 748 135.75 V175" />
+          </g>
+          <circle cx="413.5" cy="70.5" r="8.5" fill="currentColor" />
+          <circle cx="545" cy="70.5" r="8.5" fill="currentColor" />
+          <path d="M219 215 H755" fill="none" stroke="var(--accent)" stroke-width="22" stroke-linecap="round" />
+        </svg>
+        <span class="brand-sub">智能看护</span>
       </div>
       <div id="globalState" class="connection-state" data-tone="idle" title="连接状态">
         <span class="state-dot"></span>
