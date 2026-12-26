@@ -86,3 +86,7 @@ systemd 单元见 `deploy/zcloud.service`。
 - `internal/api`、`internal/httpx` 页面 API 与统一入口（鉴权 / 反代 / 静态页）
 - `internal/auth` HMAC token；`internal/config` TOML 配置
 - `web/` 页面；`conf/` 配置模板；`scripts/` 构建部署脚本；`deploy/` systemd 与安装脚本
+
+## 许可
+
+MIT，见 [LICENSE](LICENSE)。Copyright (c) 2026 chenqianwu (Zeroo Vision)。
