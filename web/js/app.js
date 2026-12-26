@@ -53,6 +53,8 @@ function log(level, ...values) {
   line.lastElementChild.textContent = message;
   $('log').appendChild(line);
   $('log').scrollTop = $('log').scrollHeight;
+  const preview = $('logPreview');
+  if (preview) preview.textContent = `${time} ${message}`;
 }
 
 // ── 状态指示 ──────────────────────────────────────────────────────────────
@@ -416,7 +418,7 @@ function updateButton() {
   } else if (disconnect) {
     go.setAttribute('aria-label', '断开连接');
     go.innerHTML =
-      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 8l8 8M16 8l-8 8"/><circle cx="12" cy="12" r="8.5"/></svg><span id="goLabel">断开</span>`;
+      `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 3v8"/><path d="M6.3 6.5a8 8 0 1 0 11.4 0"/></svg><span id="goLabel">断开</span>`;
   } else {
     go.setAttribute('aria-label', '开始观看');
     go.innerHTML =
@@ -621,9 +623,16 @@ function setupControls() {
   });
 
 
+  $('logToggle').addEventListener('click', () => {
+    const card = $('logCard');
+    const collapsed = card.classList.toggle('collapsed');
+    $('logToggle').setAttribute('aria-expanded', String(!collapsed));
+  });
+
   $('clearLog').addEventListener('click', () => {
     logRecords = [];
     $('log').textContent = '';
+    $('logPreview').textContent = '暂无记录';
   });
 
   $('copyLog').addEventListener('click', async () => {
